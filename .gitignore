@@ -1,1 +1,6 @@
 /.claude
+
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
