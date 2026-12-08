@@ -388,6 +388,8 @@ async function render() {
       }
     } else if (r.page === 'logboek') {
       $app.innerHTML = viewAudit(await api('audit'));
+    } else if (r.page === 'module') {
+      if (!document.getElementById('module')) await showModule();
     } else if (r.page === 'instellingen') {
       // draw once: a redraw would wipe what is being typed
       if (!document.getElementById('settings')) $app.innerHTML = viewSettings(await api('settings'));
@@ -462,6 +464,7 @@ render();
 // ---------- LoRa debugging in the browser console (F12) ----------
 // Filter on "LoRa". Type loraStats() for the counters of the module.
 let debugSeq = 0;
+window.addEventListener('load', render);
 setInterval(async () => {
   if (!isMesh()) return;
   try {

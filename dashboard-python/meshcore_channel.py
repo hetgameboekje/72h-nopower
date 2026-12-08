@@ -59,6 +59,7 @@ class MeshCoreChannel:
         self.status = "niet verbonden"
         self.radio = None
         self.index = None
+        self.busy = False                         # True while firmware is read or written
         self.lock = threading.Lock()              # do not reconnect while sending
         self.channel = self.region = ""
         self.names = {}                           # public key -> name, to name the hops
@@ -141,13 +142,15 @@ class MeshCoreChannel:
     def connect(self, settings):
         """(Re)connect with the settings from .env. Raises DashboardError."""
         port, channel = settings["MESHCORE_PORT"], settings["MESHCORE_CHANNEL"]
+        if self.busy:
+            raise DashboardError("De module is bezig met firmware")
         with self.lock:
             try:
                 if self.radio:
                     self._wait(self.radio.disconnect())
                     self.radio = None
                 # RTS off: otherwise an ESP32-S3 reboots every time the port is closed
-                radio = self._wait(MeshCore.create_serial(port, 115200, rts=False, dtr=True))
+                radio = self._open(port)
                 if radio is None:
                     raise DashboardError(
                         f"Geen MeshCore-module op {port}. Klopt de poort en gebruikt geen ander programma hem?")
@@ -174,6 +177,30 @@ class MeshCoreChannel:
             self.name = f"MeshCore {channel}"
             self.status = f"verbonden op {port}, groep {channel}" + (f", regio {region}" if region else ", zonder regio")
 
+    def ask(self, command, *args):
+        """One command to the module, returns its answer. Also works when joining the group failed."""
+        with self.lock:
+            if self.radio is None:
+                raise DashboardError("Module niet verbonden: " + self.status)
+            try:
+                reply = self._wait(getattr(self.radio.commands, command)(*args))
+            except Exception as error:
+                raise DashboardError(f"{command}: {error or type(error).__name__}")
+            if not hasattr(reply, "payload"):
+                return reply
+            return check(reply, command).payload
+
+    def release(self, reason):
+        """Let go of the serial port, so another program (esptool) can use it."""
+        with self.lock:
+            self.busy = True
+            self.index = None
+            if self.radio:
+                self._wait(self.radio.disconnect())
+                self.radio = None
+            self.status = reason
+        time.sleep(1)
+
     def _on_message(self, event):
         p = event.payload
         if p.get("channel_idx") == self.index:     # only our own group
@@ -195,6 +222,16 @@ class MeshCoreChannel:
                 self.dashboard.hear(name.strip()[:40] or "onbekend", text, payload.get("SNR"), hops)
             except Exception as error:                  # one bad message must not stop receiving
                 print(f"Ontvangen bericht overgeslagen: {error}")
+
+    def _open(self, port):
+        """Windows frees a COM port a moment after closing it, so try a few times."""
+        for attempt in range(1, 7):
+            try:
+                return self._wait(MeshCore.create_serial(port, 115200, rts=False, dtr=True))
+            except Exception:
+                if attempt == 6:
+                    raise
+                time.sleep(0.5)
 
     async def _join(self, channel, password):
         """Find the group on the radio and add it (or update its key) if needed."""

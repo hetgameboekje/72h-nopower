@@ -13,14 +13,16 @@ from urllib.parse import unquote
 
 import settings
 import views
+from firmware import Firmware
 from dashboard import Dashboard, DashboardError, MeshtasticOutbox
 
 HERE = Path(__file__).parent
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-         "/app.css": ("app.css", "text/css")}
+         "/app.css": ("app.css", "text/css"), "/module.js": ("module.js", "text/javascript")}
 dashboard = None   # set in main()
 outbox = None
 env_file = None
+firmware = None
 
 
 class Server(ThreadingHTTPServer):
@@ -43,8 +45,34 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def trusted(self):
+        """On localhost, refuse other host names, so a website cannot reach the radio through DNS tricks."""
+        host, port = self.server.server_address[:2]
+        if host != "127.0.0.1" or self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return True
+        self.reply(403, {"error": "Gebruik http://localhost"})
+        return False
+
+    def module(self, action, form=None):
+        """The Module page: read, change, firmware."""
+        if not dashboard.meshcore:
+            return self.reply(400, {"error": "Alleen in de meshcore-stand"})
+        origin = self.headers.get("Origin")
+        if self.client_address[0] != "127.0.0.1" or (origin and origin != "http://" + self.headers.get("Host", "")):
+            return self.reply(403, {"error": "De module is alleen te beheren op de computer waar hij aan hangt"})
+        try:
+            self.reply(200, module_action(action, form, self.headers.get("X-Actor") or "operator"))
+        except Exception as error:
+            self.reply(400, {"error": str(error) or type(error).__name__})
+
     def do_GET(self):
+        if not self.trusted():
+            return
         path = self.path.split("?")[0]
+        if path == "/api/module":
+            return self.module("read")
+        if path == "/api/firmware":
+            return self.module("firmware")
         if path in FILES:
             name, content_type = FILES[path]
             return self.reply(200, (HERE / "static" / name).read_bytes(), content_type)
@@ -88,6 +116,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(error) or type(error).__name__})
 
     def do_POST(self):
+        if not self.trusted():
+            return
         length = int(self.headers.get("Content-Length") or 0)
         if length > 5_000_000:
             return self.reply(413, {"error": "Bestand te groot"})
@@ -97,6 +127,9 @@ class Handler(BaseHTTPRequestHandler):
         role = self.headers.get("X-Role") or "Operator"
         parts = self.path.strip("/").split("/")
         try:
+            if len(parts) == 3 and parts[1] in ("module", "firmware"):
+                name = parts[2] if parts[1] == "module" else "firmware-" + parts[2]
+                return self.module(name, self.json(body))
             if parts == ["api", "messages"]:
                 return self.reply(200, dashboard.send_message(self.json(body), actor, role))
             if len(parts) == 4 and parts[:2] == ["api", "alerts"]:
@@ -118,6 +151,56 @@ class Handler(BaseHTTPRequestHandler):
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             raise DashboardError("Verwacht application/json")
         return json.loads(body)
+
+
+def module_action(action, form, actor):
+    import module                                   # needs meshcore, like the radio itself
+    radio = dashboard.channel
+    env = settings.load(env_file)
+
+    def done(message):
+        with dashboard.lock:
+            dashboard.log(actor, "module", message)
+        return {"message": message}
+
+    if action == "firmware":
+        return firmware.state()
+    if action == "firmware-backup":
+        firmware.start_backup(actor)
+        return {"message": "gestart"}
+    if action == "firmware-restore":
+        firmware.start_restore(actor, form.get("file"), form.get("confirm"))
+        return {"message": "gestart"}
+    if firmware.busy:
+        raise DashboardError("De module is bezig met firmware")
+    if action == "read":
+        return module.read(radio, env)
+    if action == "save":
+        changed = module.save(radio, env_file, form)
+        return done("gewijzigd: " + ", ".join(changed)) if changed else {"message": "niets gewijzigd"}
+    if action == "channel-add":
+        return done(f"kanaal {module.add_channel(radio, form)} toegevoegd")
+    if action == "channel-remove":
+        return done(f"kanaal {module.remove_channel(radio, env, form)} verwijderd")
+    if action == "channel-use":
+        return done(f"dashboard gebruikt nu kanaal {module.use_channel(radio, env_file, form)}")
+    if action == "channel-link":                    # holds the key: shown on request, never logged
+        return {"message": module.invite_link(radio, env, form)}
+    if action == "contact-remove":
+        module.remove_contact(radio, form)
+        return done("contact verwijderd")
+    if action == "advert":
+        radio.ask("send_advert", bool(form.get("flood")))
+        return done("advertentie verzonden" + (" naar het netwerk" if form.get("flood") else ""))
+    if action == "time":
+        radio.ask("set_time", int(time.time()))
+        return done("klok gelijkgezet")
+    if action == "reboot":
+        radio.ask("reboot")
+        time.sleep(6)
+        radio.connect(settings.load(env_file))
+        return done("module herstart")
+    raise DashboardError("Onbekende actie")
 
 
 def key_hint(password):
@@ -202,7 +285,7 @@ def audit_csv():
 
 
 def main():
-    global dashboard, outbox, env_file
+    global dashboard, outbox, env_file, firmware
     parser = argparse.ArgumentParser(description="Digital Lighthouse dashboard")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5036)
@@ -221,6 +304,12 @@ def main():
     if config["mode"] == "meshcore":
         from meshcore_channel import MeshCoreChannel   # only this mode needs pip install
         dashboard.channel = MeshCoreChannel(dashboard)
+
+        def log(*entry):
+            with dashboard.lock:
+                dashboard.log(*entry)
+        firmware = Firmware(args.config.parent / "firmware", dashboard.channel,
+                            lambda: settings.load(env_file), log)
         try:
             dashboard.channel.connect(settings.load(env_file))
         except DashboardError as error:      # start anyway, so it can be fixed in the browser

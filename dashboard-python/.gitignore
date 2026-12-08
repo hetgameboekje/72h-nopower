@@ -1,3 +1,4 @@
 data/
+firmware/
 .env
 __pycache__/

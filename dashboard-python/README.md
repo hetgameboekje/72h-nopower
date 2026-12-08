@@ -26,6 +26,16 @@ Paste an invite link (`meshcore://channel/add?...`) to fill in group, key and re
 **Regio verwijderen** sends without a region again, so repeaters are not limited to e.g. `#nl-nb`.
 Everything is logged in `data/meshcore.jsonl` and under **Logboek** (CSV export).
 
+## Module page
+
+Everything on the radio: name, frequency, bandwidth, SF, CR, power, position, region, contact and
+telemetry options, tuning; channels (add, remove, invite link, choose the dashboard's channel);
+contacts; clock, advert and reboot. Exporting the private key and factory reset are left out.
+
+**Firmware** saves the whole flash (16 MB: firmware, settings and keys) to `firmware/` and can flash
+it back, only onto the same module. It needs `pip install esptool`. The folder is ignored by git.
+To install other or newer firmware use https://flasher.meshcore.co.uk.
+
 ## Debugging in the browser
 
 Press F12, open **Console** and filter on `LoRa`.
