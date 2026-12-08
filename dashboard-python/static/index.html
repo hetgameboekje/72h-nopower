@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Digital Lighthouse · Coördinatiepunt</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23F5B23D' stroke-width='2'%3E%3Cpath d='M10 21h4l-1-12h-2z M9 9h6 M12 3v3 M7 21h10'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/overzicht">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#F5B23D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 21h4l-1-12h-2z"/><path d="M9 9h6"/><path d="M12 3v3"/><path d="M4 6l4 2"/><path d="M20 6l-4 2"/><path d="M7 21h10"/></svg>
+      <span><b>Digital Lighthouse</b><small>Coördinatiepunt · VR Brabant-Zuidoost</small></span>
+    </a>
+    <nav aria-label="Hoofdmenu">
+      <a href="#/overzicht" data-nav="overzicht">Overzicht</a>
+      <a href="#/berichten" data-nav="berichten">Berichten</a>
+      <a href="#/paal/P01" data-nav="paal">Palen</a>
+      <a href="#/logboek" data-nav="logboek">Logboek</a>
+      <a href="#/instellingen" data-nav="instellingen">Instellingen</a>
+    </nav>
+    <div class="chips">
+      <span class="chip mono" id="tplus">T+ –</span>
+      <span class="chip" id="gateway">Gateway –</span>
+      <span class="chip">Lokaal netwerk · geen internet</span>
+      <span class="chip badge" id="mode">–</span>
+      <label class="user">
+        <span class="sr">Ingelogd als</span>
+        <select id="user" aria-label="Ingelogd als (demo)">
+          <option value="Coördinator|Coordinator">Coördinator</option>
+          <option value="Operator|Operator">Operator</option>
+        </select>
+      </label>
+    </div>
+  </header>
+  <main id="app" aria-live="polite"></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

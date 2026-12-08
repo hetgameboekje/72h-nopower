@@ -1,0 +1,34 @@
+{
+  "mode": "meshcore",
+  "journal": "data/journal.jsonl",
+  "demo_master_key": "alleen-voor-demo-vervang-mij",
+
+  "heartbeat_seconds": 3600,
+  "missed_heartbeats_for_no_contact": 2,
+  "low_battery_percent": 25,
+  "ack_timeout_seconds": 600,
+  "high_crowd": 40,
+  "register_hours": 72,
+
+  "nodes": [],
+
+  "templates": [
+    {"id": 1, "label": "Noodsteunpunt open", "title": "NOODSTEUNPUNT OPEN", "icon": "home", "freeText": false,
+     "text": "Noodsteunpunt open in uw wijk. Water, warmte en EHBO aanwezig.",
+     "translations": {"EN": "Emergency shelter open", "AR": "مركز الطوارئ مفتوح", "TR": "Acil durum merkezi açık", "PL": "Punkt pomocy otwarty"}},
+    {"id": 2, "label": "Drinkwater", "title": "DRINKWATER", "icon": "water", "freeText": false,
+     "text": "Drinkwater verkrijgbaar bij het noodsteunpunt. Neem een eigen fles of jerrycan mee.",
+     "translations": {"EN": "Drinking water available", "AR": "مياه الشرب متوفرة", "TR": "İçme suyu mevcut", "PL": "Woda pitna dostępna"}},
+    {"id": 3, "label": "Blijf binnen", "title": "BLIJF BINNEN", "icon": "house", "freeText": false,
+     "text": "Houd ramen en deuren dicht. Luister naar de noodzender op de radio.",
+     "translations": {"EN": "Stay inside", "AR": "ابقَ في المنزل", "TR": "Evde kalın", "PL": "Zostań w domu"}},
+    {"id": 4, "label": "Stroom terug verwacht", "title": "STROOM TERUG VERWACHT", "icon": "bolt", "freeText": false,
+     "text": "De stroom komt naar verwachting binnen 12 uur terug. Houd deze paal in de gaten.",
+     "translations": {"EN": "Power expected back", "AR": "عودة الكهرباء متوقعة", "TR": "Elektrik bekleniyor", "PL": "Prąd wkrótce wróci"}},
+    {"id": 5, "label": "Stroomuitval bevestigd", "title": "STROOMUITVAL", "icon": "alert", "freeText": false,
+     "text": "Er is een grote stroomstoring. Deze paal geeft actuele informatie van de veiligheidsregio.",
+     "translations": {"EN": "Power outage confirmed", "AR": "انقطاع التيار مؤكد", "TR": "Elektrik kesintisi", "PL": "Awaria prądu"}},
+    {"id": 255, "label": "Vrij bericht", "title": "BERICHT", "icon": "text", "freeText": true,
+     "text": "", "translations": {}}
+  ]
+}
