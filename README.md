@@ -236,6 +236,26 @@ sequenceDiagram
 
 ---
 
+## 🖥️ Dashboard coördinatiepunt draaien
+
+Het dashboard staat in `72hnopower/72hnopower` (ASP.NET Core, net10.0). Lagen: `Domain`, `Application`, `Infrastructure`, `Presentation`; de schermen staan in `wwwroot` (geen CDN, werkt offline).
+
+```powershell
+cd 72hnopower\72hnopower
+dotnet run --launch-profile http
+# open http://localhost:5036
+```
+
+- **Simulator (standaard):** `"Lora": { "Mode": "Simulator" }` in `appsettings.json`. 16 palen, 14 uur geschiedenis, heartbeats elke 20 s, P13 zonder contact.
+- **Echte LoRa-module (Meshtastic via USB):** zet `Mode` op `Meshtastic` en start de brug:
+  ```powershell
+  pip install meshtastic requests
+  python tools\meshtastic_bridge.py --port COM5 --url http://localhost:5036
+  ```
+  De brug stuurt ontvangen pakketten (PRIVATE_APP-poort) naar `POST /api/ingest/lora` en verstuurt berichten uit `GET /api/lora/outbox`.
+- Gegevens worden bewaard in `data/journal.jsonl` (append-only) en na een herstart opnieuw ingelezen. Verwijder die map voor een schone start.
+- Rol kiezen rechtsboven: alleen **Coördinator** mag een vrij bericht sturen. Logboek met CSV-export onder *Logboek*.
+
 ## ✅ Huidige status & openstaande besluiten
 
 - **Sprint:** project werkt volgens Scrum; sprint 3 loopt tot **26-10-2026**, bord in Mattermost.

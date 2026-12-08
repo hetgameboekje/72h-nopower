@@ -1,1 +1,9 @@
 /.claude
+
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+
+# Lokale instellingen en sleutels
+.env
