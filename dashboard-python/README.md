@@ -26,6 +26,22 @@ Paste an invite link (`meshcore://channel/add?...`) to fill in group, key and re
 **Regio verwijderen** sends without a region again, so repeaters are not limited to e.g. `#nl-nb`.
 Everything is logged in `data/meshcore.jsonl` and under **Logboek** (CSV export).
 
+## Debugging in the browser
+
+Press F12, open **Console** and filter on `LoRa`.
+
+| Line | Meaning |
+|---|---|
+| `VERBONDEN` | Module, firmware, radio settings, group, region |
+| `ZENDEN` / `UITGEZONDEN` | Text handed to the module, and the module accepting it |
+| `ONTVANGEN` | A message in your group: SNR and number of hops |
+| `RADIO` | Every packet the module hears: type, route (`via`), RSSI, SNR |
+| `FOUT` | Connecting or sending failed, with the reason |
+
+To follow your own message, look after `UITGEZONDEN` for `RADIO` lines with your group and text:
+those are repeaters passing it on, and `via` shows which. `loraStats()` prints the module counters.
+Only the last 300 lines are kept, and only in memory.
+
 ## Limits
 
 - A module that only listens never appears. A paal shows "geen contact" after 2 hours of silence.

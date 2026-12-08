@@ -7,6 +7,8 @@ import hashlib
 import queue
 import re
 import threading
+import time
+from collections import deque
 
 from meshcore import EventType, MeshCore
 
@@ -58,6 +60,11 @@ class MeshCoreChannel:
         self.radio = None
         self.index = None
         self.lock = threading.Lock()              # do not reconnect while sending
+        self.channel = self.region = ""
+        self.names = {}                           # public key -> name, to name the hops
+        self.debug = deque(maxlen=300)            # shown in the browser console, not saved
+        self.debug_seq = int(time.time() * 1000)  # keeps counting up after a restart
+        self.debug_lock = threading.Lock()
         self.loop = asyncio.new_event_loop()      # the meshcore library is asynchronous
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
         self.inbox = queue.Queue()                # handled outside that loop, so sending never blocks it
@@ -65,6 +72,71 @@ class MeshCoreChannel:
 
     def _wait(self, task):
         return asyncio.run_coroutine_threadsafe(task, self.loop).result(timeout=30)
+
+    # ---------- debug information for the browser console ----------
+
+    def trace(self, what, **info):
+        with self.debug_lock:
+            self.debug_seq += 1
+            self.debug.append({"seq": self.debug_seq, "at": int(time.time() * 1000), "what": what,
+                               **{k: v for k, v in info.items() if v not in (None, "", [])}})
+
+    def trace_since(self, seq):
+        with self.debug_lock:
+            return [entry for entry in self.debug if entry["seq"] > seq]
+
+    def hop_names(self, path, size):
+        """The route as repeater key prefixes (hex), with the name when the module knows it."""
+        step = 2 * (size or 1)
+        hops = []
+        for start in range(0, len(path or ""), step):
+            prefix = path[start:start + step]
+            known = [name for key, name in self.names.items() if key.startswith(prefix)]
+            hops.append(f"{prefix} ({' of '.join(known[:3])})" if known else prefix)
+        return hops
+
+    def _on_rf(self, event):
+        """Every packet the radio hears, also repeats of our own messages."""
+        p = event.payload
+        if p.get("adv_key") and p.get("adv_name"):
+            self.names[p["adv_key"]] = p["adv_name"]
+        ours = p.get("chan_name") == self.channel
+        self.trace("radio", soort=p.get("payload_typename"), route=p.get("route_typename"),
+                   hops=p.get("path_len"), via=self.hop_names(p.get("path"), p.get("path_hash_size")),
+                   rssi=p.get("rssi"), snr=p.get("snr"), groep=p.get("chan_name"),
+                   tekst=p.get("message") if ours else None,    # never the text of other groups
+                   naam=p.get("adv_name"), regio=p.get("scope"),
+                   pakket=f"{p['pkt_hash']:08x}" if p.get("pkt_hash") else None)
+
+    def _start_debug(self, radio):
+        radio.set_decrypt_channel_logs(True)
+        radio.set_known_scopes([self.region] if self.region else [])
+        contacts = self._wait(radio.commands.get_contacts())
+        if contacts.type != EventType.ERROR:
+            self.names = {key: c.get("adv_name") for key, c in contacts.payload.items() if c.get("adv_name")}
+        self._wait(radio.commands.get_channel(self.index))     # so the library knows our group
+        radio.subscribe(EventType.RX_LOG_DATA, self._on_rf)
+        me = radio.self_info or {}
+        device = self._wait(radio.commands.send_device_query()).payload
+        self.trace("verbonden", module=device.get("model"), firmware=device.get("ver"), naam=me.get("name"),
+                   groep=self.channel, slot=self.index, regio=self.region or "geen",
+                   mhz=me.get("radio_freq"), bandbreedte=me.get("radio_bw"), sf=me.get("radio_sf"),
+                   cr=me.get("radio_cr"), zendvermogen=me.get("tx_power"), bekende_namen=len(self.names))
+
+    def stats(self):
+        """Counters from the module, asked for with loraStats() in the console."""
+        with self.lock:
+            if self.index is None:
+                raise DashboardError("module niet verbonden")
+            commands = self.radio.commands
+            result = {}
+            for ask in (commands.get_stats_core, commands.get_stats_radio, commands.get_stats_packets):
+                reply = self._wait(ask())
+                if reply.type != EventType.ERROR:
+                    result.update(reply.payload)
+            return result
+
+    # ---------- connection ----------
 
     def connect(self, settings):
         """(Re)connect with the settings from .env. Raises DashboardError."""
@@ -87,18 +159,29 @@ class MeshCoreChannel:
                 region = settings["MESHCORE_REGION"]
                 # "*" = send without a region, whatever the radio's own default is
                 check(self._wait(radio.commands.set_flood_scope(region or "*")), "Regio instellen")
+                self.channel, self.region = channel, region
+                try:                            # debugging must never stop the connection
+                    self._start_debug(radio)
+                except Exception as error:
+                    self.trace("fout", bij="debug starten", reden=str(error))
                 radio.subscribe(EventType.CHANNEL_MSG_RECV, self._on_message)
                 self._wait(radio.start_auto_message_fetching())
             except Exception as error:
                 self.index = None
                 self.status = str(error) or type(error).__name__
+                self.trace("fout", bij="verbinden", poort=port, reden=self.status)
                 raise DashboardError(self.status)
             self.name = f"MeshCore {channel}"
             self.status = f"verbonden op {port}, groep {channel}" + (f", regio {region}" if region else ", zonder regio")
 
     def _on_message(self, event):
-        if event.payload.get("channel_idx") == self.index:     # only our own group
-            self.inbox.put(event.payload)
+        p = event.payload
+        if p.get("channel_idx") == self.index:     # only our own group
+            hops = p.get("path_len")
+            self.trace("ontvangen", tekst=p.get("text"), groep=self.channel, snr=p.get("SNR"),
+                       hops=hops if isinstance(hops, int) and 0 <= hops < 64 else "direct",
+                       tijd_afzender=p.get("sender_timestamp"))
+            self.inbox.put(p)
 
     def _process_inbox(self):
         while True:
@@ -154,11 +237,15 @@ class MeshCoreChannel:
                 if self.index is None:
                     raise DashboardError("module niet verbonden, zie Instellingen")
                 for number, part in enumerate(parts, 1):
+                    self.trace("zenden", bericht=message["id"], deel=f"{number}/{len(parts)}", tekst=part,
+                               groep=self.channel, regio=self.region or "geen", bytes=len(part.encode()))
                     check(self._wait(self.radio.commands.send_chan_msg(self.index, part)), "Zenden")
+                    self.trace("uitgezonden", bericht=message["id"], deel=f"{number}/{len(parts)}")
         except Exception as error:
             reason = str(error) or type(error).__name__
             self.dashboard.log("systeem", "verzenden mislukt",
                                f"#{message['id']:04} deel {number}/{len(parts)}: {reason}")
+            self.trace("fout", bij="zenden", bericht=message["id"], reden=reason)
             self.dashboard.mark_failed(message["id"])
             raise DashboardError(f"Verzenden via de radio mislukt ({reason})")
         self.dashboard.log("systeem", "uitgezonden",

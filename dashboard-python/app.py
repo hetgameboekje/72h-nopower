@@ -48,6 +48,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in FILES:
             name, content_type = FILES[path]
             return self.reply(200, (HERE / "static" / name).read_bytes(), content_type)
+        if path in ("/api/debug", "/api/debug/stats"):
+            return self.debug(path)
         if path == "/api/settings":
             return self.reply(200, read_settings())
         with dashboard.lock:
@@ -72,6 +74,18 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/lora/outbox":
                 return self.reply(200, outbox.drain())
         self.reply(404, {"error": "Niet gevonden"})
+
+    def debug(self, path):
+        radio = dashboard.channel
+        if not dashboard.meshcore:
+            return self.reply(200, {"entries": []})
+        if path == "/api/debug":
+            after = self.path.partition("after=")[2]
+            return self.reply(200, {"entries": radio.trace_since(int(after) if after.isdigit() else 0)})
+        try:
+            self.reply(200, radio.stats())
+        except Exception as error:
+            self.reply(400, {"error": str(error) or type(error).__name__})
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)

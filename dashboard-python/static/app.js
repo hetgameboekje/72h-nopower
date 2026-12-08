@@ -458,3 +458,19 @@ setInterval(async () => {
   render();
 }, 2000);
 render();
+
+// ---------- LoRa debugging in the browser console (F12) ----------
+// Filter on "LoRa". Type loraStats() for the counters of the module.
+let debugSeq = 0;
+setInterval(async () => {
+  if (!isMesh()) return;
+  try {
+    for (const entry of (await api('debug?after=' + debugSeq)).entries) {
+      const { seq, at, what, ...info } = entry;
+      debugSeq = seq;
+      const short = Object.entries(info).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(' → ') : v}`).join(' · ');
+      console.log('%s', `[LoRa ${new Date(at).toLocaleTimeString('nl-NL')}] ${what.toUpperCase()}  ${short}`, info);
+    }
+  } catch { }
+}, 2000);
+window.loraStats = async () => console.table(await api('debug/stats'));
