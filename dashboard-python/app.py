@@ -106,6 +106,11 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(body)
 
 
+def key_hint(password):
+    """The last 4 characters of a 32-character key, to recognise it. Nothing of a typed password."""
+    return password[-4:] if len(password) == 32 else ""
+
+
 def read_settings():
     """For the settings page. The password itself is never sent back."""
     values = settings.load(env_file)
@@ -118,6 +123,7 @@ def read_settings():
     return {"port": values["MESHCORE_PORT"], "channel": values["MESHCORE_CHANNEL"],
             "username": values["MESHCORE_USERNAME"], "region": values["MESHCORE_REGION"],
             "hasPassword": bool(values["MESHCORE_PASSWORD"]),
+            "keyHint": key_hint(values["MESHCORE_PASSWORD"]),
             "ports": ports, "mode": dashboard.config["mode"],
             "status": dashboard.channel.status if meshcore else None}
 

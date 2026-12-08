@@ -322,14 +322,16 @@ function viewSettings(s) {
     <h2>MeshCore-instellingen</h2>
     <div class="muted small">${s.mode === 'meshcore' ? 'Module: ' + esc(s.status)
       : `Het dashboard staat in de stand "${esc(s.mode)}". Opslaan kan, verbinden gebeurt in de stand "meshcore".`}</div>
-    ${field('sLink', 'Uitnodigingslink (vult groep, sleutel en regio in)', '',
+    <div class="preview"><b>Opgeslagen in .env</b><br>Groep: ${esc(s.channel)}<br>Poort: ${esc(s.port)} · naam: ${esc(s.username || '–')}<br>
+      Sleutel: ${s.hasPassword ? 'opgeslagen' + (s.keyHint ? ' (eindigt op ' + esc(s.keyHint) + ')' : '') : 'geen'} · regio: ${esc(s.region || 'geen')}</div>
+    ${field('sLink', 'Nieuwe uitnodigingslink (alleen om van groep te wisselen)', '',
       'type="password" autocomplete="off" placeholder="meshcore://channel/add?…"')}
     ${field('sPort', 'COM-poort', s.port, 'list="ports"')}
     <datalist id="ports">${s.ports.map(p => `<option value="${esc(p.port)}">${esc(p.name)}</option>`).join('')}</datalist>
     ${field('sUser', 'Gebruikersnaam (zichtbaar in de groep; leeg = niet wijzigen)', s.username)}
     ${field('sChannel', 'Groep (begint met # = openbaar, anders privé)', s.channel)}
     ${field('sPass', 'Groepswachtwoord of sleutel (alleen privégroep)', '',
-      `type="password" autocomplete="off" placeholder="${s.hasPassword ? 'opgeslagen, leeg laten om te houden' : ''}"`)}
+      `type="password" autocomplete="new-password" placeholder="${s.hasPassword ? '•••••••• opgeslagen, leeg laten om te houden' : ''}"`)}
     ${field('sRegion', 'Regio (bijv. #nl-nb; leeg = zonder regio)', s.region)}
     <button class="btn big" id="clearRegion" ${s.region ? '' : 'disabled'}>Regio verwijderen</button>
     <button class="btn send" id="saveSettings">Opslaan en verbinden</button>
@@ -346,7 +348,9 @@ async function saveSettings(button) {
       link: value('sLink'), region: value('sRegion'), port: value('sPort'), username: value('sUser'), channel: value('sChannel'), password: value('sPass') }) });
     message = r.status + (r.key ? ` · sleutel voor de andere apparaten: ${r.key}` : '');
   } catch (e) { message = 'Niet gelukt: ' + e.message; }
-  $app.innerHTML = viewSettings(await api('settings'));   // show what is saved now
+  const saved = await api('settings');
+  if (route().page !== 'instellingen') return toast(message);
+  $app.innerHTML = viewSettings(saved);                   // show what is saved now
   document.getElementById('sResult').textContent = message;
 }
 

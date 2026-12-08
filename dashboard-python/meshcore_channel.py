@@ -74,13 +74,15 @@ class MeshCoreChannel:
                 if self.radio:
                     self._wait(self.radio.disconnect())
                     self.radio = None
-                radio = self._wait(MeshCore.create_serial(port, 115200))
+                # RTS off: otherwise an ESP32-S3 reboots every time the port is closed
+                radio = self._wait(MeshCore.create_serial(port, 115200, rts=False, dtr=True))
                 if radio is None:
                     raise DashboardError(
                         f"Geen MeshCore-module op {port}. Klopt de poort en gebruikt geen ander programma hem?")
                 self.radio = radio
-                if settings["MESHCORE_USERNAME"]:
-                    check(self._wait(radio.commands.set_name(settings["MESHCORE_USERNAME"])), "Naam instellen")
+                username = settings["MESHCORE_USERNAME"]
+                if username and username != (radio.self_info or {}).get("name"):
+                    check(self._wait(radio.commands.set_name(username)), "Naam instellen")
                 self.index = self._wait(self._join(channel, settings["MESHCORE_PASSWORD"]))
                 region = settings["MESHCORE_REGION"]
                 # "*" = send without a region, whatever the radio's own default is
@@ -114,14 +116,14 @@ class MeshCoreChannel:
     async def _join(self, channel, password):
         """Find the group on the radio and add it (or update its key) if needed."""
         info = await self.radio.commands.send_device_query()
-        found = free = None
+        found = free = saved_key = None
         for index in range(info.payload.get("max_channels", 8)):
             reply = await self.radio.commands.get_channel(index)
             if reply.type == EventType.ERROR:
                 continue
             name = reply.payload.get("channel_name")
             if name == channel:
-                found = index
+                found, saved_key = index, reply.payload.get("channel_secret")
                 break
             if not name and free is None:
                 free = index
@@ -135,6 +137,8 @@ class MeshCoreChannel:
         if index is None:
             raise DashboardError("De module heeft geen vrije plek voor nog een groep.")
         key = group_key(password, channel) if private else None      # a #group gets its key from the name
+        if found is not None and key == saved_key:
+            return found                          # the module already has this key
         check(await self.radio.commands.set_channel(index, channel, key), "Groep toevoegen")
         return index
 
