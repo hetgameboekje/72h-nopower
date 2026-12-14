@@ -31,63 +31,62 @@ function settingField([key, label, choices], value) {
     ? `<select class="field" id="m_${key}">${(choices.some(c => c[0] == value) ? choices : [[value, value], ...choices])
         .map(([v, text]) => `<option value="${esc(v)}" ${v == value ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select>`
     : `<input class="field" id="m_${key}" value="${esc(value)}">`;
-  return `<div><label class="muted small" for="m_${key}">${label}</label>${input}</div>`;
+  return `<label>${label}${input}</label>`;
 }
 
 function viewModule(m) {
-  return `<div id="module" class="stack" style="gap:20px">
+  return `<div id="module" class="cols">
+  <div class="stack">
   <section class="card"><div class="head"><h2>Module</h2><div class="right">
-      <button class="btn" data-m="refresh">Opnieuw uitlezen</button><button class="btn" data-m="time">Klok gelijkzetten</button>
-      <button class="btn" data-m="advert">Advertentie (dichtbij)</button><button class="btn" data-m="advert" data-flood="1">Advertentie (netwerk)</button>
-      <button class="btn" data-m="reboot" data-sure="Herstarten?">Herstarten</button></div></div>
-    <dl class="grid">${Object.entries(m.info).map(([k, v]) => `<div><dt>${k}</dt><dd class="mono">${esc(v ?? '–')}</dd></div>`).join('')}</dl>
-    <div class="small" id="mResult" style="margin-top:10px; word-break:break-all"></div></section>
+      <button class="btn" data-m="refresh" title="Alles opnieuw van de module lezen">Uitlezen</button><button class="btn" data-m="time">Klok gelijkzetten</button>
+      <button class="btn" data-m="advert" title="Advertentie alleen naar apparaten in de buurt">Advert dichtbij</button>
+      <button class="btn" data-m="advert" data-flood="1" title="Advertentie door het hele netwerk">Advert netwerk</button>
+      <button class="btn" data-m="reboot" data-sure="Zeker weten?">Herstarten</button></div></div>
+    <dl class="info">${Object.entries(m.info).map(([k, v]) => `<div><dt>${k}</dt><dd class="mono">${esc(v ?? '–')}</dd></div>`).join('')}</dl>
+    <div class="small result" id="mResult"></div></section>
 
-  <section class="card stack"><h2>Radio en apparaat</h2>
-    <div class="muted small">Alle modules die elkaar moeten horen, hebben dezelfde frequentie, bandbreedte, SF en CR nodig. Maximaal ${esc(m.maxTxPower)} dBm.</div>
-    <div class="facts">${MODULE_FIELDS.map(f => settingField(f, m.settings[f[0]])).join('')}</div>
+  <section class="card stack"><div class="head"><h2>Radio en apparaat</h2>
+      <span class="muted small">Frequentie, bandbreedte, SF en CR moeten overal gelijk zijn · max. ${esc(m.maxTxPower)} dBm</span></div>
+    <div class="form3">${MODULE_FIELDS.map(f => settingField(f, m.settings[f[0]])).join('')}</div>
     ${Object.keys(m.customVars).length ? `<div class="muted small">Extra variabelen: ${Object.entries(m.customVars).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(', ')}</div>` : ''}
     <button class="btn send" data-m="save">Wijzigingen opslaan op de module</button></section>
+  </div>
 
+  <div class="stack">
   <section class="card stack"><h2>Kanalen (${m.channels.length} van ${m.slots})</h2>
-    <div style="overflow-x:auto"><table><thead><tr><th>Plek</th><th>Naam</th><th>Soort</th><th></th></tr></thead><tbody>
-    ${m.channels.map(c => `<tr><td class="mono">${c.slot}</td><td><b>${esc(c.name)}</b>${c.active ? ' <span class="pill ok">dashboard</span>' : ''}</td>
-      <td>${c.open ? 'openbaar' : 'privé'}</td><td>
-        <button class="btn" data-m="channel-use" data-slot="${c.slot}" ${c.active ? 'disabled' : ''}>Gebruik in dashboard</button>
-        <button class="btn" data-m="channel-link" data-slot="${c.slot}">Toon uitnodigingslink</button>
-        <button class="btn" data-m="channel-remove" data-slot="${c.slot}" data-sure="Verwijderen?" ${c.active ? 'disabled' : ''}>Verwijderen</button></td></tr>`).join('')}
+    <div class="scroll"><table><tbody>
+    ${m.channels.map(c => `<tr><td class="mono muted">${c.slot}</td><td><b>${esc(c.name)}</b>${c.active ? ' <span class="pill ok">dashboard</span>' : ''}
+        <div class="muted small">${c.open ? 'openbaar' : 'privé'}</div></td><td class="buttons">
+        <button class="btn" data-m="channel-use" data-slot="${c.slot}" ${c.active ? 'disabled' : ''}>Gebruik</button>
+        <button class="btn" data-m="channel-link" data-slot="${c.slot}">Link</button>
+        <button class="btn" data-m="channel-remove" data-slot="${c.slot}" data-sure="Zeker?" ${c.active ? 'disabled' : ''}>Wis</button></td></tr>`).join('')}
     </tbody></table></div>
-    <div class="facts">
-      <div><label class="muted small" for="cLink">Uitnodigingslink…</label><input class="field" id="cLink" type="password" autocomplete="off" placeholder="meshcore://channel/add?…"></div>
-      <div></div>
-      <div><label class="muted small" for="cName">…of naam (# = openbaar)</label><input class="field" id="cName"></div>
-      <div><label class="muted small" for="cKey">Sleutel of wachtwoord (privé)</label><input class="field" id="cKey" type="password" autocomplete="new-password"></div>
-    </div>
-    <button class="btn big" data-m="channel-add">Kanaal toevoegen</button></section>
+    <input class="field" id="cLink" type="password" autocomplete="off" aria-label="Uitnodigingslink" placeholder="Uitnodigingslink: meshcore://channel/add?…">
+    <div class="line"><input class="field" id="cName" aria-label="Kanaalnaam" placeholder="…of naam (# = openbaar)">
+      <input class="field" id="cKey" type="password" autocomplete="new-password" aria-label="Sleutel of wachtwoord" placeholder="sleutel (privé)">
+      <button class="btn" data-m="channel-add">Toevoegen</button></div></section>
 
-  <section class="card"><h2>Contacten (${m.contacts.length})</h2>
-    ${m.contacts.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Naam</th><th>Sleutel</th><th>Laatste advertentie</th><th></th></tr></thead><tbody>
-    ${m.contacts.map(c => `<tr><td>${esc(c.name)}</td><td class="mono">${esc(c.key.slice(0, 12))}…</td><td>${moment_(c.lastAdvert)}</td>
-      <td><button class="btn" data-m="contact-remove" data-key="${esc(c.key)}" data-sure="Verwijderen?">Verwijderen</button></td></tr>`).join('')}
-    </tbody></table></div>` : '<div class="empty">De module kent nog geen contacten.</div>'}</section>
+  <section class="card stack"><h2>Contacten (${m.contacts.length})</h2>
+    ${m.contacts.length ? `<div class="scroll"><table><tbody>
+    ${m.contacts.map(c => `<tr><td>${esc(c.name)}<div class="muted small mono">${esc(c.key.slice(0, 12))}… · ${moment_(c.lastAdvert)}</div></td>
+      <td class="buttons"><button class="btn" data-m="contact-remove" data-key="${esc(c.key)}" data-sure="Zeker?">Wis</button></td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="muted small">De module kent nog geen contacten.</div>'}</section>
 
   <section class="card stack"><h2>Firmware</h2>
-    <div class="muted small">Een back-up is de hele module zoals hij nu is: firmware, instellingen én sleutels. Houd het bestand privé.
-      Terugzetten kan alleen op dezelfde module. Sluit het dashboard niet en trek de kabel niet los terwijl dit loopt.</div>
-    <div id="firmware"></div></section>
-  </div>`;
+    <div class="muted small">Een back-up is de hele module: firmware, instellingen én sleutels. Houd hem privé. Terugzetten kan alleen op
+      dezelfde module. Sluit niets af en trek de kabel niet los terwijl dit loopt.</div>
+    <div id="firmware" class="stack"></div></section>
+  </div></div>`;
 }
 
 let firmwareShown = '';
 function viewFirmware(f) {
-  return `<div class="preview mono small">${esc(f.status)}</div>
-    <button class="btn big" data-m="backup" ${f.busy ? 'disabled' : ''}>Back-up maken van de huidige firmware</button>
+  return `<div class="line"><span class="mono small grow">${esc(f.status)}</span>
+      <button class="btn" data-m="backup" ${f.busy ? 'disabled' : ''}>Back-up maken</button></div>
     ${f.backups.length ? `
-      <label class="muted small" for="fwFile">Back-up</label>
-      <select class="field" id="fwFile">${f.backups.map(b => `<option value="${esc(b.file)}">${moment_(b.made)} · ${esc(b.model)} · ${esc(b.version)} · ${Math.round(b.size / 1048576)} MB</option>`).join('')}</select>
-      <label class="muted small" for="fwConfirm">Typ FLASH om te bevestigen (overschrijft alles op de module)</label>
-      <input class="field" id="fwConfirm" autocomplete="off">
-      <button class="btn send" data-m="restore" ${f.busy ? 'disabled' : ''}>Deze back-up terugflashen</button>` : '<div class="empty">Nog geen back-up.</div>'}`;
+      <select class="field" id="fwFile" aria-label="Back-up">${f.backups.map(b => `<option value="${esc(b.file)}">${moment_(b.made)} · ${esc(b.model)} · ${esc(b.version)} · ${Math.round(b.size / 1048576)} MB</option>`).join('')}</select>
+      <div class="line"><input class="field" id="fwConfirm" autocomplete="off" aria-label="Typ FLASH om te bevestigen" placeholder="Typ FLASH om alles te overschrijven">
+        <button class="btn danger" data-m="restore" ${f.busy ? 'disabled' : ''}>Terugflashen</button></div>` : '<div class="muted small">Nog geen back-up.</div>'}`;
 }
 
 async function refreshFirmware() {
@@ -98,18 +97,29 @@ async function refreshFirmware() {
   if (state !== firmwareShown || !box.innerHTML) { box.innerHTML = viewFirmware(f); firmwareShown = state; }
 }
 
-async function showModule(message = '') {
+// The module is read once and then remembered, so switching pages is instant and does not keep the radio busy.
+let moduleData = null, moduleRead = null;
+function forgetModule() { moduleData = null; }
+
+async function showModule(message = '', fresh = false) {
+  if (fresh) forgetModule();
+  if (!moduleData && !document.getElementById('module'))
+    $app.innerHTML = '<div id="module" class="card empty">Module uitlezen…</div>';
   try {
-    const m = await api('module');
+    if (!moduleData) {
+      moduleRead = moduleRead || api('module').finally(() => { moduleRead = null; });   // never two reads at once
+      moduleData = await moduleRead;
+    }
     if (route().page !== 'module') return;
-    $app.innerHTML = viewModule(m);
+    $app.innerHTML = viewModule(moduleData);
     document.getElementById('mResult').textContent = message;
   } catch (e) {
     if (route().page !== 'module') return;
     // still offer the firmware part: it is what helps when the module does not answer
-    $app.innerHTML = `<div id="module" class="stack"><div class="card empty">Module niet uit te lezen: ${esc(e.message)}</div>
-      <button class="btn big" data-m="refresh">Opnieuw proberen</button><section class="card stack"><h2>Firmware</h2><div id="firmware"></div></section></div>`;
+    $app.innerHTML = `<div id="module" class="stack narrow"><div class="card empty">Module niet uit te lezen: ${esc(e.message)}</div>
+      <button class="btn" data-m="refresh">Opnieuw proberen</button><section class="card stack"><h2>Firmware</h2><div id="firmware" class="stack"></div></section></div>`;
   }
+  firmwareShown = '';
   refreshFirmware().catch(() => { });
 }
 
@@ -128,7 +138,7 @@ $app.addEventListener('click', async ev => {
   const result = document.getElementById('mResult');
   b.disabled = true;
   try {
-    if (action === 'refresh') return await showModule();
+    if (action === 'refresh') return await showModule('', true);
     if (action === 'backup' || action === 'restore') {
       await post('firmware/' + action, { file: value('fwFile'), confirm: value('fwConfirm') });
       return await refreshFirmware();
@@ -140,9 +150,17 @@ $app.addEventListener('click', async ev => {
       : { slot: b.dataset.slot, key: b.dataset.key, flood: !!b.dataset.flood };
     const message = (await post('module/' + action, data)).message;
     toast(message);
-    await showModule(message);
+    await showModule(message, true);
   } catch (e) { toast(e.message, true); if (result) result.textContent = e.message; }
   finally { b.disabled = false; }
 });
 
-setInterval(() => refreshFirmware().catch(() => { }), 2000);
+let wasBusy = false;
+setInterval(async () => {
+  try {
+    await refreshFirmware();
+    const busy = !!document.querySelector('[data-m=backup]:disabled');
+    if (wasBusy && !busy) forgetModule();            // after flashing the module may differ
+    wasBusy = busy;
+  } catch { }
+}, 2000);

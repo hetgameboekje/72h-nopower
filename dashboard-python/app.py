@@ -2,8 +2,12 @@
 import argparse
 import base64
 import csv
+import faulthandler
 import io
 import json
+import logging
+import sys
+import threading
 import time
 from email import policy
 from email.parser import BytesParser
@@ -27,6 +31,10 @@ firmware = None
 
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False   # on Windows True lets a second dashboard share the port unnoticed
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):      # a closed browser tab is no error
+            logging.exception("verzoek mislukt")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -66,6 +74,15 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(error) or type(error).__name__})
 
     def do_GET(self):
+        try:
+            self.get()
+        except ConnectionError:
+            pass
+        except Exception as error:               # answer, so the page can show what went wrong
+            logging.exception("GET %s", self.path.split("?")[0])
+            self.reply(500, {"error": f"{type(error).__name__}: {error}"})
+
+    def get(self):
         if not self.trusted():
             return
         path = self.path.split("?")[0]
@@ -284,6 +301,17 @@ def audit_csv():
     return out.getvalue().encode("utf-8-sig")
 
 
+def start_log(folder):
+    """data/dashboard.log keeps errors and crashes, also after the window is closed."""
+    folder.mkdir(exist_ok=True)
+    path = folder / "dashboard.log"
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s",
+                        handlers=[logging.FileHandler(path, encoding="utf-8"), logging.StreamHandler()])
+    faulthandler.enable(open(path, "a", encoding="utf-8"))       # crashes below Python
+    threading.excepthook = lambda a: logging.error("fout in %s", a.thread and a.thread.name,
+                                                   exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
+
+
 def main():
     global dashboard, outbox, env_file, firmware
     parser = argparse.ArgumentParser(description="Digital Lighthouse dashboard")
@@ -298,6 +326,8 @@ def main():
         server = Server((args.host, args.port), Handler)
     except OSError:
         raise SystemExit(f"Poort {args.port} is bezet. Draait het dashboard al? Sluit dat venster eerst.")
+    start_log(journal.parent)
+    logging.warning("dashboard gestart")
     dashboard = Dashboard(config, str(journal))
     outbox = MeshtasticOutbox(dashboard)
     env_file = args.config.parent / ".env"
@@ -321,7 +351,10 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        logging.warning("gestopt met Ctrl+C")
+    except BaseException:
+        logging.exception("dashboard gestopt door een fout")
+        raise
 
 
 if __name__ == "__main__":

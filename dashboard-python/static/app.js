@@ -91,7 +91,7 @@ function viewOverview(o) {
     <div class="card kpi"><div class="label">Laatste bericht naar palen${isMesh() ? '' : ' (bevestigd)'}</div><div class="value">${esc(k.lastMessage).replace(' / ', '<small> / ') + (k.lastMessage.includes('/') ? '</small>' : '')}</div><div class="sub">${esc(k.lastMessageSub)}</div></div>
   </section>
   <div class="row">
-    <section class="card" aria-label="Kaart" style="flex: 999 1 640px; padding:16px">
+    <section class="card" aria-label="Kaart" style="flex: 999 1 640px">
       <div class="head">
         <h2>Situatiebeeld</h2><span class="muted" style="font-size:13px">offline kaart · ${isMesh() ? 'posities van modules zijn niet echt' : 'geen internet nodig'}</span>
         <div class="right" role="group" aria-label="Kaartlagen">${toggle('status', 'Status palen')}${toggle('heat', 'Drukte (heatmap)')}${toggle('alerts', 'Meldingen')}</div>
@@ -123,10 +123,12 @@ function viewOverview(o) {
     </section>
     <aside class="card stack" aria-label="Aandacht nodig" style="flex:1 1 320px">
       <h2>Aandacht nodig</h2>
+      <div class="stack scrolls">
       ${o.attention.length ? o.attention.map(a => `
         <a class="att" href="${a.link}"><span class="bar ${a.kind}"></span>
           <span><b>${esc(a.title)}</b><span class="w">${esc(a.where)}</span><br><span class="m">${esc(a.meta)}</span></span></a>`).join('')
         : '<div class="empty">Niets dat nu aandacht vraagt.</div>'}
+      </div>
       <a class="btn big" href="#/berichten" style="justify-content:center">Naar berichtencentrum</a>
     </aside>
   </div>`;
@@ -153,6 +155,7 @@ function viewMessages(d) {
     <div role="group" aria-label="Filter" class="nodepick">
       ${chip(ui.filter === 'open', 'data-filter="open"', `Open (${openCount})`)}${chip(ui.filter === 'alles', 'data-filter="alles"', `Alles (${d.alerts.length})`)}
     </div>
+    <div class="stack scrolls">
     ${alerts.length ? alerts.map(a => `
       <button class="item" aria-pressed="${a.id === ui.selAlert}" data-alert="${a.id}">
         <span class="t"><b>${esc(a.title)}</b><span class="pill ${a.status}">${a.status}</span></span>
@@ -160,11 +163,12 @@ function viewMessages(d) {
         ${a.text ? `<span>${esc(a.text)}</span>` : ''}
         <span class="muted small mono">${hm(a.receivedAt)} · ${a.text ? (a.hops ?? 0) + ' hops' : (a.route.length - 1) + ' hop' + (a.route.length === 2 ? '' : 's')}</span>
       </button>`).join('') : '<div class="empty">Geen open meldingen.</div>'}
+    </div>
   </section>
 
-  <section class="card stack" aria-label="Detail melding" style="flex:2 1 420px; padding:20px; gap:18px">
+  <section class="card stack" aria-label="Detail melding" style="flex:2 1 420px">
     ${sel ? `
-    <div class="head" style="margin:0"><h1 style="font-size:22px">${esc(sel.title)}</h1><span class="pill ${sel.status}" style="margin-left:0">${sel.status}</span></div>
+    <div class="head" style="margin:0"><h1>${esc(sel.title)}</h1><span class="pill ${sel.status}" style="margin-left:0">${sel.status}</span></div>
     ${sel.text ? `<div class="preview">${esc(sel.text)}</div>` : ''}
     <dl class="grid">
       <div><dt>Paal</dt><dd><a href="#/paal/${sel.nodeId}">${sel.nodeId} ${esc(sel.nodeName)}</a></dd></div>
@@ -188,8 +192,8 @@ function viewMessages(d) {
     </div>` : '<div class="empty">Kies links een melding.</div>'}
   </section>
 
-  <section aria-label="Bericht naar palen" class="stack" style="flex:1.4 1 380px; gap:20px; min-width:0">
-    <div class="card stack" style="gap:16px; padding:18px">
+  <section aria-label="Bericht naar palen" class="stack" style="flex:1.4 1 380px">
+    <div class="card stack">
       <h2>Nieuw bericht naar palen</h2>
       <div><div class="muted small" style="margin-bottom:8px">Vast bericht (sjabloon)</div>
         <div class="nodepick">${d.templates.map(t => chip(t.id === ui.tpl, `data-tpl="${t.id}"`, t.label)).join('')}</div></div>
@@ -213,8 +217,9 @@ function viewMessages(d) {
       </div>
       <button class="btn send" id="send" ${(count === 0 && !(isMesh() && ui.mode === 'alle')) || (tpl.freeText && (!isCoord || !ui.freeText.trim())) ? 'disabled' : ''}>${isMesh() && ui.mode === 'alle' ? 'Versturen naar het netwerk' : `Versturen naar ${count} ${count === 1 ? 'paal' : 'palen'}`}</button>
     </div>
-    <div class="card stack" style="padding:18px">
+    <div class="card stack">
       <h2>Verzonden</h2>
+      <div class="stack scrolls short">
       ${d.sent.length ? d.sent.map(s => {
         if (s.radio) return `<div class="sent"><div class="l"><span class="mono muted">${hm(s.sentAt)}</span><b>${esc(s.title)} (#${String(s.id).padStart(4, '0')})</b>
           <span style="margin-left:auto">${s.radio}</span></div><div class="muted small">${esc(s.targetLabel)} · door ${esc(s.sentBy)}</div></div>`;
@@ -227,6 +232,7 @@ function viewMessages(d) {
           <div class="muted small">${esc(s.targetLabel)} · door ${esc(s.sentBy)} · ${done ? 'alle palen bevestigd' : s.timedOut ? 'niet bevestigd: ' + esc(s.missing.join(', ')) : 'wacht op bevestiging van ' + s.missing.length + ' palen…'}</div>
         </div>`;
       }).join('') : '<div class="empty">Nog geen berichten verstuurd.</div>'}
+      </div>
     </div>
   </section></div>`;
 }
@@ -316,24 +322,24 @@ function viewAudit(list) {
 
 // ---------- Instellingen ----------
 function viewSettings(s) {
-  const field = (id, label, value, extra = '') => `<label class="muted small" for="${id}">${label}</label>
-    <input class="field" id="${id}" value="${esc(value)}" ${extra}>`;
-  return `<section class="card stack" id="settings" style="max-width:520px">
-    <h2>MeshCore-instellingen</h2>
-    <div class="muted small">${s.mode === 'meshcore' ? 'Module: ' + esc(s.status)
-      : `Het dashboard staat in de stand "${esc(s.mode)}". Opslaan kan, verbinden gebeurt in de stand "meshcore".`}</div>
-    <div class="preview"><b>Opgeslagen in .env</b><br>Groep: ${esc(s.channel)}<br>Poort: ${esc(s.port)} · naam: ${esc(s.username || '–')}<br>
-      Sleutel: ${s.hasPassword ? 'opgeslagen' + (s.keyHint ? ' (eindigt op ' + esc(s.keyHint) + ')' : '') : 'geen'} · regio: ${esc(s.region || 'geen')}</div>
+  const field = (id, label, value, extra = '') => `<label>${label}<input class="field" id="${id}" value="${esc(value)}" ${extra}></label>`;
+  return `<section class="card stack narrow" id="settings">
+    <div class="head"><h2>MeshCore-instellingen</h2><span class="muted small">${s.mode === 'meshcore' ? 'Module: ' + esc(s.status)
+      : `Het dashboard staat in de stand "${esc(s.mode)}". Opslaan kan, verbinden gebeurt in de stand "meshcore".`}</span></div>
+    <div class="preview small"><b>Opgeslagen in .env</b> · groep: ${esc(s.channel)} · poort: ${esc(s.port)} · naam: ${esc(s.username || '–')}
+      · sleutel: ${s.hasPassword ? 'opgeslagen' + (s.keyHint ? ' (eindigt op ' + esc(s.keyHint) + ')' : '') : 'geen'} · regio: ${esc(s.region || 'geen')}</div>
     ${field('sLink', 'Nieuwe uitnodigingslink (alleen om van groep te wisselen)', '',
       'type="password" autocomplete="off" placeholder="meshcore://channel/add?…"')}
-    ${field('sPort', 'COM-poort', s.port, 'list="ports"')}
+    <div class="form2">
+      ${field('sPort', 'COM-poort', s.port, 'list="ports"')}
+      ${field('sUser', 'Gebruikersnaam (leeg = niet wijzigen)', s.username)}
+      ${field('sChannel', 'Groep (# = openbaar, anders privé)', s.channel)}
+      ${field('sPass', 'Groepswachtwoord of sleutel (privégroep)', '',
+        `type="password" autocomplete="new-password" placeholder="${s.hasPassword ? '•••••••• opgeslagen, leeg = houden' : ''}"`)}
+      ${field('sRegion', 'Regio (bijv. #nl-nb; leeg = zonder)', s.region)}
+      <button class="btn" id="clearRegion" ${s.region ? '' : 'disabled'}>Regio verwijderen</button>
+    </div>
     <datalist id="ports">${s.ports.map(p => `<option value="${esc(p.port)}">${esc(p.name)}</option>`).join('')}</datalist>
-    ${field('sUser', 'Gebruikersnaam (zichtbaar in de groep; leeg = niet wijzigen)', s.username)}
-    ${field('sChannel', 'Groep (begint met # = openbaar, anders privé)', s.channel)}
-    ${field('sPass', 'Groepswachtwoord of sleutel (alleen privégroep)', '',
-      `type="password" autocomplete="new-password" placeholder="${s.hasPassword ? '•••••••• opgeslagen, leeg laten om te houden' : ''}"`)}
-    ${field('sRegion', 'Regio (bijv. #nl-nb; leeg = zonder regio)', s.region)}
-    <button class="btn big" id="clearRegion" ${s.region ? '' : 'disabled'}>Regio verwijderen</button>
     <button class="btn send" id="saveSettings">Opslaan en verbinden</button>
     <div id="sResult" class="small" style="word-break:break-all"></div>
   </section>`;
@@ -348,6 +354,7 @@ async function saveSettings(button) {
       link: value('sLink'), region: value('sRegion'), port: value('sPort'), username: value('sUser'), channel: value('sChannel'), password: value('sPass') }) });
     message = r.status + (r.key ? ` · sleutel voor de andere apparaten: ${r.key}` : '');
   } catch (e) { message = 'Niet gelukt: ' + e.message; }
+  forgetModule();                                         // the Module page must read again
   const saved = await api('settings');
   if (route().page !== 'instellingen') return toast(message);
   $app.innerHTML = viewSettings(saved);                   // show what is saved now
@@ -372,6 +379,7 @@ async function render() {
     cache.overview = await api('overview');
     renderHeader(cache.overview);
     const focusId = document.activeElement?.id, caret = document.activeElement?.selectionStart;
+    const scrolled = $app.dataset.page === r.page ? [...$app.querySelectorAll('.scrolls')].map(e => e.scrollTop) : [];
     if (r.page === 'overzicht') $app.innerHTML = viewOverview(cache.overview);
     else if (r.page === 'berichten') {
       if (r.id) ui.selAlert = Number(r.id);
@@ -389,15 +397,22 @@ async function render() {
     } else if (r.page === 'logboek') {
       $app.innerHTML = viewAudit(await api('audit'));
     } else if (r.page === 'module') {
-      if (!document.getElementById('module')) await showModule();
+      if (!document.getElementById('module')) showModule();      // not awaited: other pages stay usable
     } else if (r.page === 'instellingen') {
       // draw once: a redraw would wipe what is being typed
-      if (!document.getElementById('settings')) $app.innerHTML = viewSettings(await api('settings'));
+      if (!document.getElementById('settings')) {
+        const settings = await api('settings');
+        if (route().page === 'instellingen') $app.innerHTML = viewSettings(settings);
+      }
     }
     if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); if (caret != null && el.setSelectionRange) el.setSelectionRange(caret, caret); } }
+    $app.querySelectorAll('.scrolls').forEach((e, i) => { e.scrollTop = scrolled[i] || 0; });
+    $app.dataset.page = r.page;
     ui.pulse.clear();
   } catch (e) {
-    $app.innerHTML = `<div class="card empty">Kan de server niet bereiken: ${esc(e.message)}</div>`;
+    $app.innerHTML = `<div class="card empty">${e instanceof TypeError
+      ? 'Het dashboard draait niet meer. Start start.bat opnieuw. De oorzaak staat in data/dashboard.log.'
+      : 'Fout: ' + esc(e.message)}</div>`;
   } finally {
     loading = false;
     if (pending) { pending = false; setTimeout(render, 50); }
