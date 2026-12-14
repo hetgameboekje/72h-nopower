@@ -11,11 +11,14 @@ import sys
 import threading
 import time
 
-from dashboard import DashboardError
+import settings
+from dashboard import DashboardError, safe_name
 
 
 class Firmware:
-    def __init__(self, folder, radio, load_settings, log):
+    def __init__(self, folder, radio, load_settings, log, registry):
+        self.registry = registry
+        self.keep_disconnected = False
         self.folder = folder
         self.radio = radio
         self.load_settings = load_settings
@@ -32,8 +35,57 @@ class Firmware:
                 found.append(meta)
         return found
 
+    def images(self):
+        """Firmware files to flash on a new module: *-merged.bin in the folder that are not our own back-ups."""
+        own = {b["file"] for b in self.backups()}
+        return sorted(f.name for f in self.folder.glob("*.bin") if f.name not in own and "merged" in f.name.lower())
+
     def state(self):
-        return {"busy": self.busy, "status": self.status, "backups": self.backups()}
+        env = self.load_settings()
+        return {"busy": self.busy, "status": self.status, "backups": self.backups(), "images": self.images(),
+                "group": {"name": env["MESHCORE_CHANNEL"], "region": env["MESHCORE_REGION"],
+                          "private": not env["MESHCORE_CHANNEL"].startswith("#")},
+                "nextName": self.registry.next_name()}
+
+    def profile(self, form):
+        """Check what the form says about the new module: name, group, region, radio, place."""
+        env = self.load_settings()
+        name = str(form.get("name") or "").strip()
+        if not name or len(name.encode()) > 31 or safe_name(name) != name:
+            raise DashboardError("Naam: 1 tot 31 bytes, zonder < > \" ' & # ? / \\ %")
+        if form.get("group") == "dashboard":
+            channel, password = env["MESHCORE_CHANNEL"], env["MESHCORE_PASSWORD"]
+        else:
+            other = {k: str(form.get(k) or "").strip() for k in ("channel", "password", "region")}
+            if str(form.get("link") or "").strip():
+                other = {**other, **settings.parse_link(form["link"].strip())}
+            channel, password = other["channel"], other["password"]
+            if not channel or len(channel.encode()) > 31:
+                raise DashboardError("Groepsnaam: 1 tot 31 bytes")
+            if channel.startswith("#") and password:
+                raise DashboardError("Een #-groep heeft geen sleutel. Haal de # weg voor een privégroep.")
+            if not channel.startswith("#") and not password:
+                raise DashboardError("Een privégroep heeft een sleutel of wachtwoord nodig")
+            form = {**form, "region": form.get("region") or other["region"]}
+        import module                                         # needs meshcore, like the radio itself
+        return {"name": name, "channel": channel, "password": password,
+                "region": str(form.get("region") or "").strip(), "radio": module.radio_fields(form)}
+
+    def start_flash(self, actor, form):
+        """Flash a new firmware image (optional) and set group, name, region and radio on the module."""
+        profile = self.profile(form)
+        from palen import fields
+        place = fields(form)                                   # checked now, saved when it worked
+        image = str(form.get("image") or "")
+        if image:
+            if image not in self.images():
+                raise DashboardError("Onbekend firmwarebestand")
+            if form.get("confirm") != "FLASH":
+                raise DashboardError("Typ FLASH om te bevestigen")
+            if (self.folder / image).stat().st_size < 100_000:
+                raise DashboardError("Dit bestand is te klein voor een complete firmware")
+        self._start(self._provision, actor, {"profile": profile, "place": place, "image": image,
+                                             "erase": bool(form.get("erase")) and bool(image)})
 
     def start_backup(self, actor):
         device = self.radio.ask("send_device_query")       # who is on the port, before we let go of it
@@ -61,11 +113,17 @@ class Firmware:
         port = self.load_settings()["MESHCORE_PORT"]
         try:
             self.radio.release("bezig met firmware")
+            self.keep_disconnected = False
             result = job(port, argument)
             self.log(actor, "firmware", result)
         except Exception as error:
             result = f"mislukt: {error}"
             self.log(actor, "firmware", result)
+        if self.keep_disconnected:                          # a new module: do not rename it with our own settings
+            self.radio.busy = False
+            self.status = result
+            self.busy = False
+            return
         self.status = result + " · opnieuw verbinden…"
         self.radio.busy = False
         for _ in range(4):                                  # the module needs a moment to restart
@@ -118,3 +176,35 @@ class Firmware:
             raise RuntimeError("deze back-up is van een andere module (privésleutel zou gekopieerd worden)")
         self._esptool(port, "write-flash", "0", str(self.folder / meta["file"]))
         return f"teruggezet: {meta['file']}"
+
+    def _provision(self, port, job):
+        profile, place = job["profile"], job["place"]
+        mac = self._mac(port)
+        steps = []
+        if job["image"]:
+            if job["erase"]:
+                self._esptool(port, "erase-flash")
+                steps.append("gewist")
+            self._esptool(port, "write-flash", "0", str(self.folder / job["image"]))
+            steps.append("firmware geflasht")
+        self.registry.save({"mac": mac, "name": profile["name"], **place})
+        steps.append("opgeslagen onder MAC " + mac)
+
+        # connect with the chosen name and group, not with .env: that is the dashboard's own module
+        self.status = "instellingen op de module zetten…"
+        self.radio.busy = False
+        values = {"MESHCORE_PORT": port, "MESHCORE_CHANNEL": profile["channel"], "MESHCORE_PASSWORD": profile["password"],
+                  "MESHCORE_USERNAME": profile["name"], "MESHCORE_REGION": profile["region"]}
+        for attempt in range(5):
+            time.sleep(3)                                   # a flashed module needs a moment to start
+            try:
+                self.radio.connect(values)
+                break
+            except DashboardError:
+                if attempt == 4:
+                    raise
+        import module
+        steps += ["naam en groep"] + module.apply_profile(self.radio, profile)
+        self.radio.release("module klaargezet")
+        self.keep_disconnected = True
+        return f"{profile['name']} klaargezet in groep {profile['channel']}: " + ", ".join(steps)

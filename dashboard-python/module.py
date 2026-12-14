@@ -129,6 +129,38 @@ def save(radio, env_file, form):
     return changed
 
 
+def radio_fields(form):
+    """The optional radio settings of a new module. Empty = leave what the firmware has."""
+    wanted = {}
+    for field, low, high, kind in (("radio_freq", 863.0, 870.0, float), ("radio_bw", 7.8, 500.0, float),
+                                   ("radio_sf", 5, 12, int), ("radio_cr", 5, 8, int), ("tx_power", -9, 22, int)):
+        if str(form.get(field) if form.get(field) is not None else "").strip():
+            wanted[field] = number({field: str(form[field]).replace(",", ".")}, field, low, high, kind)
+    if "radio_bw" in wanted and wanted["radio_bw"] not in BANDWIDTHS:
+        raise DashboardError("Bandbreedte moet een van deze zijn: " + ", ".join(map(str, BANDWIDTHS)))
+    return wanted
+
+
+def apply_profile(radio, profile):
+    """Put the chosen radio settings, region and clock on the connected module. Name and group are set
+    by connecting (see MeshCoreChannel.connect). Returns what was done."""
+    done = []
+    old, _, _ = current(radio)
+    wanted = profile.get("radio") or {}
+    if any(k in wanted for k in ("radio_freq", "radio_bw", "radio_sf", "radio_cr")):
+        both = {k: wanted.get(k, old[k]) for k in ("radio_freq", "radio_bw", "radio_sf", "radio_cr")}
+        radio.ask("set_radio", both["radio_freq"], both["radio_bw"], both["radio_sf"], both["radio_cr"])
+        done.append("radio")
+    if "tx_power" in wanted:
+        radio.ask("set_tx_power", wanted["tx_power"])
+        done.append("zendvermogen")
+    if profile["region"] != old["default_region"]:
+        radio.ask("set_default_flood_scope", profile["region"])
+        done.append("regio")
+    radio.ask("set_time", int(time.time()))
+    return done
+
+
 def env_form(env):
     return {"port": env["MESHCORE_PORT"], "channel": env["MESHCORE_CHANNEL"], "username": env["MESHCORE_USERNAME"],
             "password": env["MESHCORE_PASSWORD"], "region": env["MESHCORE_REGION"]}

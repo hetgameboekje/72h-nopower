@@ -2,6 +2,7 @@
 import time
 
 from dashboard import ALERT_KINDS
+from geo import haversine_m, project
 
 SOURCES = {"LoRa": "via LoRa", "Bundle": "via GET-bundel", "MeshCore": "via MeshCore"}
 MODES = {"meshcore": "MeshCore", "meshtastic": "Meshtastic"}
@@ -47,6 +48,7 @@ def missing(message):
 
 def hours_left(samples):
     """Rough linear estimate from the last 12 heartbeats."""
+    samples = [s for s in samples if s["battery"] is not None]
     if len(samples) < 2:
         return None
     first, last = samples[-12:][0], samples[-1]
@@ -63,6 +65,12 @@ def data_age(d, last_seen):
         return "zwart"
     minutes = (time.time() - last_seen) / 60 / (d.config["heartbeat_seconds"] / 600)
     return "groen" if minutes < 15 else "oranje" if minutes < 30 else "rood" if minutes < 60 else "zwart"
+
+
+PLACES = [("Best", 51.509, 5.392), ("Son", 51.511, 5.489), ("Eindhoven", 51.4416, 5.4697), ("Woensel", 51.470, 5.480),
+          ("Nuenen", 51.470, 5.550), ("Veldhoven", 51.419, 5.405), ("Geldrop", 51.420, 5.560), ("Mierlo", 51.440, 5.620),
+          ("Helmond", 51.479, 5.661), ("Deurne", 51.464, 5.793), ("Waalre", 51.390, 5.460), ("Valkenswaard", 51.349, 5.460)]
+COORDINATION_POINT = (51.4416, 5.4697)          # Eindhoven centre; the map marks it as the coordination point
 
 
 def node_view(d, node):
@@ -83,7 +91,21 @@ def node_view(d, node):
     else:
         level = "hoog" if crowd >= c["high_crowd"] else "midden" if crowd >= c["high_crowd"] // 2 else "laag"
 
-    return {**node, "health": health, "healthText": text, "battery": s["battery"], "crowd": crowd,
+    # position: what the paal sent itself, else where it is planned, else the made-up spot
+    info = d.registry.by_name(node["id"]) if d.registry else None
+    lat, lon, where = s.get("lat"), s.get("lon"), "heartbeat"
+    if s.get("manual"):                          # moved by hand on the map, until the next heartbeat with lat/lon
+        lat, lon = s["manual"]
+        where = "handmatig"
+    elif lat is None and info and info["lat"] is not None:
+        lat, lon, where = info["lat"], info["lon"], "gepland"
+    spot = dict(zip("xy", project(lat, lon))) if lat is not None else {}
+    off = None                                   # how far the paal is from where it was planned
+    if where in ("heartbeat", "handmatig") and info and info["lat"] is not None:
+        off = round(haversine_m(lat, lon, info["lat"], info["lon"]))
+
+    return {**node, **spot, "lat": lat, "lon": lon, "posSource": where if lat is not None else "geschat",
+            "info": info, "plannedOffsetM": off, "health": health, "healthText": text, "battery": s["battery"], "crowd": crowd,
             "crowdLevel": level, "lastSeen": ms(s["last_seen"]), "age": data_age(d, s["last_seen"]),
             "source": s["source"],
             "openAlerts": sum(a["nodeId"] == node["id"] and a["status"] != "Afgehandeld" for a in d.alerts)}
@@ -126,7 +148,9 @@ def overview(d):
     if d.meshcore and open_alerts:
         kpis["openAlertsSub"] = "ontvangen berichten"
 
-    return {"kpis": kpis, "nodes": nodes, "attention": attention(d, nodes, open_alerts, low, off),
+    places = [{"name": n, "x": x, "y": y} for n, (x, y) in ((n, project(la, lo)) for n, la, lo in PLACES)]
+    return {"kpis": kpis, "nodes": nodes, "places": places,
+            "coordinationPoint": dict(zip("xy", project(*(d.coordination or COORDINATION_POINT))), custom=d.coordination is not None), "attention": attention(d, nodes, open_alerts, low, off),
             "outageStartedAt": ms(d.outage_started_at), "lastPacketAt": ms(d.last_packet_at),
             "mode": MODES[d.config["mode"]], "radio": getattr(d.channel, "status", None),
             "radioOk": getattr(d.channel, "index", None) is not None}

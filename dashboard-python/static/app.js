@@ -9,7 +9,7 @@ const ui = {
   filter: 'open',
   selAlert: null,
   tpl: 3, mode: 'alle', areas: new Set(), nodes: new Set(), freeText: '',
-  pulse: new Set()
+  pulse: new Set(), map: { x: 0, y: 0, k: 1 }, mapSel: null, draft: {}, dragPos: null
 };
 let cache = { overview: null, messages: null, node: null, audit: null };
 
@@ -74,9 +74,118 @@ function renderHeader(o) {
   document.getElementById('mode').textContent = o.mode === 'Simulator' ? 'Simulator · voorbeelddata' : o.radioOk ? `${o.mode} · live` : o.radio ? `${o.mode}: ${o.radio}` : `${o.mode} · live`;
 }
 
+// ---------- Kaart: kaartje bij een paal, zoomen en slepen ----------
+function mapCard(o) {
+  const n = o.nodes.find(x => x.id === ui.mapSel);
+  if (!n) return '';
+  const picked = ui.nodes.has(n.id);
+  return `<div class="mapcard card stack" role="dialog" aria-label="Paal ${esc(n.id)}">
+    <div class="head" style="margin:0"><h2>${esc(n.id)}</h2><span class="pill ${{ ok: 'ok', warn: 'warn' }[n.health] || 'off'}" style="margin-left:0">${esc(n.healthText)}</span>
+      <button class="btn right" data-mapclose aria-label="Sluiten">✕</button></div>
+    ${n.name ? `<div class="soft small">${esc(n.name)}</div>` : ''}
+    ${n.info?.location ? `<div class="soft small">📍 ${esc(n.info.location)}</div>` : ''}
+    <div class="muted small">${posText(n)}</div>
+    <dl class="grid">
+      <div><dt>Accu</dt><dd class="mono">${n.battery == null ? '–' : n.battery + '%'}</dd></div>
+      <div><dt>Drukte</dt><dd class="mono">${n.crowd}</dd></div>
+      <div><dt>Laatste contact</dt><dd>${ago(n.lastSeen)}</dd></div>
+      <div><dt>Open meldingen</dt><dd class="mono">${n.openAlerts}</dd></div>
+    </dl>
+    <div class="actions" style="padding-top:8px">
+      <button class="btn" data-mappick="${esc(n.id)}" aria-pressed="${picked}">${picked ? 'Geselecteerd' : 'Selecteren'}</button>
+      <a class="btn" href="#/paal/${encodeURIComponent(n.id)}">Details</a>
+      <a class="btn" href="#/berichten?paal=${encodeURIComponent(n.id)}">Bericht</a>
+      ${n.posSource === 'handmatig' ? `<button class="btn" data-mapreset="${esc(n.id)}" title="Terug naar de gemeten of geplande plek">Positie herstellen</button>` : ''}
+    </div>
+    <div class="muted small">Sleep een paal op de kaart om hem te corrigeren.</div></div>`;
+}
+
+const posText = n => ({ heartbeat: 'positie uit de heartbeat', gepland: 'geplande positie (nog geen heartbeat met lat/lon)',
+  handmatig: 'handmatig verplaatst · geldt tot de volgende heartbeat met lat/lon',
+  geschat: 'positie niet bekend: plek op de kaart is geschat' }[n.posSource]) + (n.lat != null ? ` · ${n.lat.toFixed(5)}, ${n.lon.toFixed(5)}` : '')
+  + (n.plannedOffsetM != null ? ` · ${n.plannedOffsetM < 1000 ? n.plannedOffsetM + ' m' : (n.plannedOffsetM / 1000).toFixed(1).replace('.', ',') + ' km'} van de geplande plek` : '');
+
+const clampMap = (m, w, h) => {                           // keep the map covering its frame
+  m.k = Math.min(6, Math.max(1, m.k));
+  m.x = Math.min(0, Math.max(w * (1 - m.k), m.x));
+  m.y = Math.min(0, Math.max(h * (1 - m.k), m.y));
+};
+function paintMap() {                                     // move the map without redrawing the page
+  const el = document.getElementById('map'), view = el?.querySelector('.mapview');
+  if (!view) return;
+  const m = ui.map;
+  view.style.setProperty('--k', m.k);
+  view.style.transform = `translate(${m.x}px,${m.y}px) scale(${m.k})`;
+  el.querySelector('[data-zoom=reset]').disabled = m.k === 1 && !m.x && !m.y;
+}
+function zoomMap(factor, cx, cy) {                        // zoom around a point inside the frame
+  const el = document.getElementById('map'); if (!el) return;
+  const m = ui.map, r = el.getBoundingClientRect(), k = Math.min(6, Math.max(1, m.k * factor));
+  cx ??= r.width / 2; cy ??= r.height / 2;
+  m.x = cx - (cx - m.x) * k / m.k; m.y = cy - (cy - m.y) * k / m.k; m.k = k;
+  clampMap(m, r.width, r.height); paintMap();
+}
+$app.addEventListener('wheel', ev => {
+  const el = ev.target.closest('#map'); if (!el) return;
+  ev.preventDefault();
+  const r = el.getBoundingClientRect();
+  zoomMap(ev.deltaY < 0 ? 1.25 : 0.8, ev.clientX - r.left, ev.clientY - r.top);
+}, { passive: false });
+const CP = '__coordinatiepunt';                           // id of the coordination point while it is dragged
+let drag = null, nodeDrag = null, justDragged = false;
+$app.addEventListener('pointerdown', ev => {
+  const pin = ev.target.closest('[data-mapnode], [data-mapcp]');
+  if (pin && ev.button === 0) { nodeDrag = { id: pin.dataset.mapnode ?? CP, x: ev.clientX, y: ev.clientY, moved: false, pid: ev.pointerId, el: pin }; return; }
+  const el = ev.target.closest('#map');
+  if (!el || ev.button !== 0 || ev.target.closest('button, a')) return;
+  drag = { x: ev.clientX, y: ev.clientY, mx: ui.map.x, my: ui.map.y, moved: false, id: ev.pointerId, el };
+});
+const mapPercent = ev => {                                // pointer -> percent of the map, whatever the zoom
+  const el = document.getElementById('map'), r = el.getBoundingClientRect(), m = ui.map;
+  const pct = (v, size, shift) => Math.min(100, Math.max(0, Math.round((v - shift) / m.k / size * 1000) / 10));
+  return { x: pct(ev.clientX - r.left, r.width, m.x), y: pct(ev.clientY - r.top, r.height, m.y) };
+};
+window.addEventListener('pointermove', ev => {
+  if (nodeDrag && ev.pointerId === nodeDrag.pid) {
+    if (!nodeDrag.moved && Math.hypot(ev.clientX - nodeDrag.x, ev.clientY - nodeDrag.y) < 5) return;
+    nodeDrag.moved = true;
+    ui.dragPos = { id: nodeDrag.id, ...mapPercent(ev) };
+    const pin = (nodeDrag.id === CP ? document.querySelector('[data-mapcp]') : document.querySelector(`[data-mapnode="${CSS.escape(nodeDrag.id)}"]`)) || nodeDrag.el;   // the page may have redrawn
+    pin.style.left = ui.dragPos.x + '%'; pin.style.top = ui.dragPos.y + '%';
+    pin.classList.add('moving');
+    return;
+  }
+  if (!drag || ev.pointerId !== drag.id) return;
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  drag.moved = true; drag.el.classList.add('dragging');
+  const r = drag.el.getBoundingClientRect();
+  ui.map.x = drag.mx + dx; ui.map.y = drag.my + dy;
+  clampMap(ui.map, r.width, r.height); paintMap();
+});
+window.addEventListener('pointerup', async ev => {
+  drag?.el.classList.remove('dragging'); drag = null;
+  if (!nodeDrag) return;
+  const moved = nodeDrag.moved, pos = ui.dragPos;
+  nodeDrag = null;
+  if (!moved || !pos) return;
+  justDragged = true; setTimeout(() => { justDragged = false; }, 0);        // the click that follows a drop is not a selection
+  try {
+    if (pos.id === CP) {
+      await api('coordination', { method: 'POST', body: JSON.stringify({ x: pos.x, y: pos.y }) });
+      toast('Coördinatiepunt verplaatst');
+    } else {
+      await api(`nodes/${encodeURIComponent(pos.id)}/move`, { method: 'POST', body: JSON.stringify({ x: pos.x, y: pos.y }) });
+      toast(`${pos.id} verplaatst · geldt tot de volgende heartbeat met lat/lon`);
+      ui.mapSel = pos.id;
+    }
+  } catch (e) { toast(e.message, true); }
+  ui.dragPos = null;
+  render();
+});
+window.addEventListener('pointercancel', () => { drag?.el.classList.remove('dragging'); drag = null; nodeDrag = null; ui.dragPos = null; });
+
 // ---------- Overzicht ----------
-const places = [['Best', 22, 17], ['Son', 44, 8], ['Eindhoven', 33, 30], ['Nuenen', 58, 24], ['Veldhoven', 17, 62], ['Geldrop', 59, 67],
-  ['Mierlo', 69, 62], ['Helmond', 78, 52], ['Deurne', 86, 30], ['Waalre', 27, 72], ['Valkenswaard', 41, 89]];
 const heatSize = { hoog: [240, .55], midden: [160, .38], laag: [90, .2] };
 
 function viewOverview(o) {
@@ -93,10 +202,11 @@ function viewOverview(o) {
   <div class="row">
     <section class="card" aria-label="Kaart" style="flex: 999 1 640px">
       <div class="head">
-        <h2>Situatiebeeld</h2><span class="muted" style="font-size:13px">offline kaart · ${isMesh() ? 'posities van modules zijn niet echt' : 'geen internet nodig'}</span>
+        <h2>Situatiebeeld</h2><span class="muted" style="font-size:13px">offline kaart · ${isMesh() ? 'sleep een paal om hem te verplaatsen · positie uit de heartbeat (lat/lon), anders gepland of geschat' : 'geen internet nodig'}</span>
         <div class="right" role="group" aria-label="Kaartlagen">${toggle('status', 'Status palen')}${toggle('heat', 'Drukte (heatmap)')}${toggle('alerts', 'Meldingen')}</div>
       </div>
-      <div class="map">
+      <div class="map" id="map">
+       <div class="mapview" style="--k:${ui.map.k};transform:translate(${ui.map.x}px,${ui.map.y}px) scale(${ui.map.k})">
         <div class="road" style="left:6%;top:50%;width:92%;height:3px;transform:rotate(-4deg)"></div>
         <div class="road" style="left:40%;top:4%;width:3px;height:92%;transform:rotate(8deg)"></div>
         <div class="road" style="left:52%;top:20%;width:3px;height:70%;transform:rotate(-30deg)"></div>
@@ -104,16 +214,22 @@ function viewOverview(o) {
           const s = heatSize[n.crowdLevel];
           return `<div class="heat" style="left:${n.x}%;top:${n.y}%;width:${s[0]}px;height:${s[0]}px;background:radial-gradient(circle, rgba(255,122,89,${s[1]}) 0%, rgba(245,178,61,${(s[1] * .45).toFixed(2)}) 45%, rgba(245,178,61,0) 70%)"></div>`;
         }).join('') : ''}
-        ${places.map(p => `<div class="place" style="left:${p[1]}%;top:${p[2]}%">${p[0]}</div>`).join('')}
-        <div class="cp"><i></i><span>Coördinatiepunt</span></div>
+        ${(o.places || []).map(p => `<div class="place" style="left:${p.x}%;top:${p.y}%">${esc(p.name)}</div>`).join('')}
+        <div class="cp${ui.dragPos?.id === CP ? ' moving' : ''}" data-mapcp title="Sleep om het coördinatiepunt te verplaatsen" style="left:${ui.dragPos?.id === CP ? ui.dragPos.x : o.coordinationPoint?.x ?? 46}%;top:${ui.dragPos?.id === CP ? ui.dragPos.y : o.coordinationPoint?.y ?? 49}%"><i></i><span>Coördinatiepunt</span></div>
         ${L.status ? o.nodes.map(n => `
-          <a class="node" href="#/paal/${n.id}" style="left:${n.x}%;top:${n.y}%"
+          <button class="node${ui.nodes.has(n.id) ? ' picked' : ''}${ui.mapSel === n.id ? ' active' : ''}" data-mapnode="${esc(n.id)}" style="left:${ui.dragPos?.id === n.id ? ui.dragPos.x : n.x}%;top:${ui.dragPos?.id === n.id ? ui.dragPos.y : n.y}%"
              aria-label="${esc(`${n.id} ${n.name}, ${n.healthText}${n.battery != null && n.health !== 'off' ? ', accu ' + n.battery + '%' : ''}`)}"
              title="${esc(`${n.id} ${n.name} · ${n.healthText}${n.battery != null ? ' · accu ' + n.battery + '%' : ''} · drukte ${n.crowd} · ${ago(n.lastSeen)}`)}">
-            <span class="dot ${n.health}${ui.pulse.has(n.id) ? ' pulse' : ''}"></span><span class="lbl">${n.id}</span>
-          </a>`).join('') : ''}
-        ${L.alerts ? o.nodes.filter(n => n.openAlerts > 0).map(n => `<div class="abadge" style="left:${n.x}%;top:${n.y}%" aria-label="${n.openAlerts} open meldingen bij ${n.id}">${n.openAlerts}</div>`).join('') : ''}
+            <span class="dot ${n.health}${ui.pulse.has(n.id) ? ' pulse' : ''}"></span><span class="lbl">${esc(n.id)}</span>${L.alerts && n.openAlerts > 0 ? `<span class="abadge" role="img" aria-label="${n.openAlerts} open meldingen">${n.openAlerts}</span>` : ''}
+          </button>`).join('') : ''}
+       </div>
+        <div class="mapctl" role="group" aria-label="Kaart zoomen">
+          <button class="btn" data-zoom="in" aria-label="Inzoomen">+</button><button class="btn" data-zoom="out" aria-label="Uitzoomen">−</button>
+          <button class="btn" data-zoom="reset" aria-label="Kaart terugzetten" ${ui.map.k === 1 && !ui.map.x && !ui.map.y ? 'disabled' : ''}>⟲</button>
+        </div>
+        ${mapCard(o)}
         <div class="legend">
+          ${o.coordinationPoint?.custom ? '<div><button class="btn" data-cpreset>Coördinatiepunt herstellen</button></div>' : ''}
           <div><span class="dot ok"></span>Online</div>
           <div><span class="dot warn"></span>Accu laag (&lt; 25%)</div>
           <div><span class="dot off"></span>Geen contact</div>
@@ -237,7 +353,80 @@ function viewMessages(d) {
   </section></div>`;
 }
 
+// ---------- Palenoverzicht (tabje Palen) ----------
+// De selectie is dezelfde als bij Berichten ("Specifieke paal"): wat hier wordt aangevinkt, staat daar ook aan.
+function viewNodes(nodes, registered = []) {
+  const known = new Set(nodes.map(n => n.id));
+  for (const id of ui.nodes) if (!known.has(id)) ui.nodes.delete(id);    // paal is verdwenen (72 uur stil)
+  const picked = nodes.filter(n => ui.nodes.has(n.id));
+  const pillCls = { ok: 'ok', warn: 'warn', off: 'off', unknown: 'off' };
+  const battery = n => n.battery == null ? '–' : `<span style="${n.health === 'warn' ? 'color:var(--amber)' : ''}">${n.battery}%</span>`;
+  const count = (list, health) => list.filter(n => n.health === health).length;
+  return `<div class="row">
+  <section class="card stack" aria-label="Alle palen" style="flex:2 1 520px">
+    <div class="head" style="margin:0"><h2>Palen</h2><span class="muted small">${nodes.length} bekend · vink aan om te selecteren</span>
+      <div class="right" role="group" aria-label="Selectie">
+        <button class="btn" data-pick="online" ${nodes.length ? '' : 'disabled'}>Alle online</button>
+        <button class="btn" data-pick="all" ${nodes.length ? '' : 'disabled'}>Alles</button>
+        <button class="btn" data-pick="none" ${picked.length ? '' : 'disabled'}>Wissen</button>
+      </div></div>
+    ${nodes.length ? `<div style="overflow-x:auto"><table><thead><tr>
+      <th style="width:32px"><span class="sr">Selecteren</span></th><th>Paal</th><th>Locatie</th><th>Status</th><th>Accu</th><th>Drukte</th><th>Laatste contact</th><th>Meldingen</th></tr></thead><tbody>
+      ${nodes.map(n => `<tr>
+        <td><input type="checkbox" data-pickbox="${esc(n.id)}" ${ui.nodes.has(n.id) ? 'checked' : ''} aria-label="Selecteer ${esc(n.id)}"></td>
+        <td><a href="#/paal/${encodeURIComponent(n.id)}"><b>${esc(n.id)}</b></a>${n.name ? ' ' + esc(n.name) : ''}<div class="muted small">${esc(n.area)}</div></td>
+        <td>${n.info?.location ? esc(n.info.location) : '<span class="muted">–</span>'}${n.posSource === 'geschat' ? '' : `<div class="muted small">${n.posSource === 'heartbeat' ? 'gemeten' : 'gepland'}</div>`}</td>
+        <td><span class="pill ${pillCls[n.health]}" style="margin-left:0">${esc(n.healthText)}</span></td>
+        <td class="mono">${battery(n)}</td><td class="mono">${n.crowd}</td>
+        <td>${ago(n.lastSeen)}</td>
+        <td class="mono">${n.openAlerts || '–'}</td></tr>`).join('')}
+      </tbody></table></div>`
+    : '<div class="empty">Nog geen paal gehoord. Een module verschijnt zodra hij iets in de groep stuurt.</div>'}
+    ${registered.length ? `<h2 style="margin-top:12px">Geregistreerd, nog niet gehoord</h2>
+      <div class="muted small">Palen die gepland of geflasht zijn, maar nu niets in de groep hebben gestuurd.</div>
+      <div style="overflow-x:auto"><table><thead><tr><th>Naam</th><th>MAC-adres</th><th>Gepland</th></tr></thead><tbody>
+      ${registered.map(e => `<tr><td><b>${esc(e.name)}</b></td><td class="mono">${esc(e.mac)}</td><td>${esc(e.location || '–')}</td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+  </section>
+  <aside class="card stack" aria-label="Geselecteerde palen" style="flex:1 1 300px; align-self:flex-start">
+    <h2>Geselecteerd <span class="muted" style="font-weight:400">· ${picked.length}</span></h2>
+    ${picked.length ? `
+      <div class="facts">
+        <div><div class="k">Online</div><div class="v mono">${count(picked, 'ok')}</div></div>
+        <div><div class="k">Accu laag</div><div class="v mono" style="color:var(--amber)">${count(picked, 'warn')}</div></div>
+        <div><div class="k">Geen contact</div><div class="v mono">${picked.filter(n => n.health === 'off' || n.health === 'unknown').length}</div></div>
+        <div><div class="k">Open meldingen</div><div class="v mono">${picked.reduce((t, n) => t + n.openAlerts, 0)}</div></div>
+      </div>
+      <div class="stack">${picked.map(n => `
+        <div class="sent"><div class="l"><a href="#/paal/${encodeURIComponent(n.id)}"><b>${esc(n.id)}</b></a><span class="soft small">${esc(n.name)}</span>
+          <span class="pill ${pillCls[n.health]}">${esc(n.healthText)}</span></div>
+          <div class="muted small">accu ${n.battery == null ? '–' : n.battery + '%'} · ${ago(n.lastSeen)}
+          <button class="btn" data-unpick="${esc(n.id)}" style="float:right" aria-label="Haal ${esc(n.id)} uit de selectie">✕</button></div></div>`).join('')}</div>
+      <a class="btn send" href="#/berichten" data-tomsg style="text-decoration:none">Bericht naar ${picked.length} ${picked.length === 1 ? 'paal' : 'palen'}</a>
+      ${isMesh() ? '<div class="muted small">Let op: met MeshCore bereikt een bericht de hele groep, ook als je maar een paal kiest.</div>' : ''}`
+    : '<div class="empty">Nog geen palen geselecteerd. Vink links een of meer palen aan.</div>'}
+  </aside></div>`;
+}
+
 // ---------- Paaldetail ----------
+function infoCard(n) {
+  const e = n.info, draft = ui.draft[n.id] || {};
+  const val = f => esc(draft[f] ?? (e?.[f] ?? ''));
+  const field = (id, label, extra = '') => `<label class="small muted">${label}<input class="field" id="pf_${id}" data-pf="${id}" value="${val(id)}" ${extra}></label>`;
+  return `<section class="card stack" aria-label="Locatie en notities">
+    <h2>Locatie en notities</h2>
+    <div class="muted small">${e ? `Gekoppeld aan het MAC-adres van de module · bijgewerkt ${ago(e.updated)}`
+      : 'Nog niet gekoppeld. Een module die je hier via Module → Firmware klaarzet, wordt vanzelf gekoppeld. Anders vul je het MAC-adres zelf in.'}</div>
+    ${field('mac', 'MAC-adres', `placeholder="AA:BB:CC:DD:EE:FF" ${e ? 'readonly' : ''}`)}
+    ${field('location', 'Geplande locatie', 'placeholder="bijv. Woensel, Eindhoven · bij de sporthal" maxlength="80"')}
+    <div class="form2">${field('lat', 'Breedtegraad (gepland)', 'inputmode="decimal" placeholder="51.4816"')}${field('lon', 'Lengtegraad (gepland)', 'inputmode="decimal" placeholder="5.4697"')}</div>
+    <label class="small muted">Notities<textarea id="pf_notes" data-pf="notes" maxlength="500" style="min-height:60px">${val('notes')}</textarea></label>
+    <div class="muted small">${posText(n)}. Een paal die zelf <span class="mono">lat=… lon=…</span> in de heartbeat stuurt, gaat voor.</div>
+    <div class="line"><button class="btn send" style="flex:1;width:auto" data-saveinfo="${esc(n.id)}">Opslaan</button>
+      ${e ? `<button class="btn danger" data-delinfo="${esc(e.mac)}" data-sure="Zeker?">Wissen</button>` : ''}</div>
+  </section>`;
+}
+
 function viewNode(d, all) {
   const n = d.node;
   const pillCls = { ok: 'ok', warn: 'warn', off: 'off', unknown: 'off' }[n.health];
@@ -269,7 +458,7 @@ function viewNode(d, all) {
     <div class="stack" style="flex:2 1 520px; gap:20px; min-width:0">
       <section class="card" aria-label="Accuverloop">
         <div class="head" style="margin-bottom:4px"><h2>Accu sinds uitval</h2><span class="muted small">% per heartbeat · stippellijn = wisseldrempel 25%</span></div>
-        ${samples.length ? `<div class="chart"><div class="thr" style="bottom:25%"></div>${bars(samples.map(s => ({ v: s.battery, tip: `${hm(s.at)} · ${s.battery}%` })), 100, v => v < 25)}</div>${axis}` : '<div class="empty">Nog geen heartbeats ontvangen.</div>'}
+        ${samples.some(s => s.battery != null) ? `<div class="chart"><div class="thr" style="bottom:25%"></div>${bars(samples.filter(s => s.battery != null).map(s => ({ v: s.battery, tip: `${hm(s.at)} · ${s.battery}%` })), 100, v => v < 25)}</div>${axis}` : '<div class="empty">Nog geen heartbeats ontvangen.</div>'}
       </section>
       <section class="card" aria-label="Drukte">
         <div class="head" style="margin-bottom:4px"><h2>Drukte bij de paal</h2><span class="muted small">verbindingen met meldpagina · geen MAC-adressen</span></div>
@@ -296,6 +485,7 @@ function viewNode(d, all) {
         <div class="muted small">Handtekening bericht: geldig · bevestigd door paal</div>`
         : `<div class="empty">${isMesh() ? 'Een MeshCore-module meldt niet wat hij toont.' : 'Nog geen bericht bevestigd door deze paal. Stuur er een via Berichten.'}</div>`}
       </section>
+      ${infoCard(n)}
       <section class="card stack" aria-label="Verbinding">
         <h2>Verbinding</h2>
         <div class="route">${d.route.length ? d.route.map((r, i) => `<span>${esc(r)}</span>${i < d.route.length - 1 ? '<em>→</em>' : ''}`).join('') : '<span>geen route</span>'}</div>
@@ -388,8 +578,12 @@ async function render() {
       $app.innerHTML = viewMessages(cache.messages);
     } else if (r.page === 'paal') {
       const known = cache.overview.nodes;
-      const id = (known.find(n => n.id === r.id) || known[0])?.id;
-      if (!id) $app.innerHTML = '<div class="card empty">Nog geen paal gehoord. Een module verschijnt zodra hij iets in de groep stuurt.</div>';
+      const id = known.find(n => n.id === r.id)?.id;
+      if (!r.id) {                                                 // tabje Palen: overzicht + selectie
+        const heard = new Set(known.map(n => n.id));
+        $app.innerHTML = viewNodes(known, (await api('palen')).filter(e => !heard.has(e.name)));
+      }
+      else if (!id) $app.innerHTML = '<div class="card empty">Deze paal is niet (meer) bekend. <a href="#/paal">Naar het palenoverzicht</a></div>';
       else {
         cache.node = await api('nodes/' + encodeURIComponent(id));
         $app.innerHTML = viewNode(cache.node, known);
@@ -430,6 +624,39 @@ $app.addEventListener('click', async ev => {
   if (ds.mode) { ui.mode = ds.mode; return render(); }
   if (ds.area) { ui.areas.has(ds.area) ? ui.areas.delete(ds.area) : ui.areas.add(ds.area); return render(); }
   if (ds.node) { ui.nodes.has(ds.node) ? ui.nodes.delete(ds.node) : ui.nodes.add(ds.node); return render(); }
+  if (ds.mapnode && justDragged) return;
+  if (ds.cpreset !== undefined) {
+    try { await api('coordination', { method: 'POST', body: JSON.stringify({ reset: true }) }); toast('Coördinatiepunt hersteld'); }
+    catch (e) { toast(e.message, true); }
+    return render();
+  }
+  if (ds.mapreset) {
+    try { await api(`nodes/${encodeURIComponent(ds.mapreset)}/move`, { method: 'POST', body: JSON.stringify({ reset: true }) }); toast('Positie hersteld'); }
+    catch (e) { toast(e.message, true); }
+    return render();
+  }
+  if (ds.mapnode) { ui.mapSel = ui.mapSel === ds.mapnode ? null : ds.mapnode; return render(); }
+  if (ds.mapclose !== undefined) { ui.mapSel = null; return render(); }
+  if (ds.mappick) { ui.nodes.has(ds.mappick) ? ui.nodes.delete(ds.mappick) : ui.nodes.add(ds.mappick); return render(); }
+  if (ds.zoom) { if (ds.zoom === 'reset') { ui.map = { x: 0, y: 0, k: 1 }; return paintMap(); } return zoomMap(ds.zoom === 'in' ? 1.5 : 1 / 1.5); }
+  if (ds.saveinfo) {
+    const id = ds.saveinfo, form = { name: id };
+    $app.querySelectorAll('[data-pf]').forEach(el => { form[el.dataset.pf] = el.value; });
+    try { await api('palen', { method: 'POST', body: JSON.stringify(form) }); delete ui.draft[id]; toast('Locatie en notities opgeslagen'); }
+    catch (e) { toast(e.message, true); }
+    return render();
+  }
+  if (ds.delinfo) {
+    if (b.textContent !== ds.sure) { const t = b.textContent; b.textContent = ds.sure; setTimeout(() => { b.textContent = t; }, 4000); return; }
+    try { await api('palen/delete', { method: 'POST', body: JSON.stringify({ mac: ds.delinfo }) }); toast('Gewist'); } catch (e) { toast(e.message, true); }
+    return render();
+  }
+  if (ds.unpick) { ui.nodes.delete(ds.unpick); return render(); }
+  if (ds.pick) {
+    const all = cache.overview.nodes;
+    ui.nodes = new Set(ds.pick === 'none' ? [] : all.filter(n => ds.pick === 'all' || n.health === 'ok').map(n => n.id));
+    return render();
+  }
   if (ds.act) {
     try { await api(`alerts/${ui.selAlert}/${ds.act}`, { method: 'POST' }); toast(`Melding ${ds.act === 'oppakken' ? 'opgepakt' : ds.act === 'afhandelen' ? 'afgehandeld' : 'doorgezet'}`); }
     catch (e) { toast(e.message, true); }
@@ -451,8 +678,17 @@ $app.addEventListener('click', async ev => {
     return render();
   }
 });
-$app.addEventListener('input', ev => { if (ev.target.id === 'free') { ui.freeText = ev.target.value; clearTimeout(window._ft); window._ft = setTimeout(render, 400); } });
-$app.addEventListener('change', ev => { if (ev.target.id === 'nodeSel') location.hash = '#/paal/' + ev.target.value; });
+$app.addEventListener('input', ev => {
+  const pf = ev.target.dataset?.pf;                       // unsaved text of the paal info stays when the page redraws
+  if (pf) { const id = cache.node?.node.id; if (id) (ui.draft[id] ??= {})[pf] = ev.target.value; return; }
+ if (ev.target.id === 'free') { ui.freeText = ev.target.value; clearTimeout(window._ft); window._ft = setTimeout(render, 400); } });
+$app.addEventListener('change', ev => {
+  if (ev.target.id === 'nodeSel') location.hash = '#/paal/' + ev.target.value;
+  const box = ev.target.dataset.pickbox;
+  if (box) { ev.target.checked ? ui.nodes.add(box) : ui.nodes.delete(box); render(); }
+});
+// "Bericht naar N palen" opent Berichten met precies deze selectie
+$app.addEventListener('click', ev => { if (ev.target.closest('[data-tomsg]')) ui.mode = 'paal'; });
 document.getElementById('user').addEventListener('change', render);
 window.addEventListener('hashchange', render);
 

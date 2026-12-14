@@ -80,14 +80,76 @@ function viewModule(m) {
 }
 
 let firmwareShown = '';
+const flash = { group: 'dashboard' };                  // what was typed in the flash form; survives a redraw
+
+function flashForm(f) {
+  const v = (key, fallback = '') => esc(flash[key] ?? fallback);
+  const input = (key, label, extra = '', fallback = '') =>
+    `<label class="small muted">${label}<input class="field" data-ff="${key}" value="${v(key, fallback)}" ${extra}></label>`;
+  const other = flash.group === 'other';
+  const hasImage = !!(flash.image && f.images.includes(flash.image));
+  return `<details class="stack" ${flash.open ? 'open' : ''} id="flashBox"><summary><b>Nieuwe module klaarzetten</b>
+      <span class="muted small"> · groep, naam, regio en plek instellen, met of zonder nieuwe firmware</span></summary>
+    <div class="stack" style="margin-top:8px">
+    <label class="small muted">Firmware
+      <select class="field" data-ff="image"><option value="">Niet flashen, alleen instellingen toepassen</option>
+        ${f.images.map(i => `<option value="${esc(i)}" ${flash.image === i ? 'selected' : ''}>${esc(i)}</option>`).join('')}</select></label>
+    ${f.images.length ? '' : `<div class="muted small">Zet een <span class="mono">…-merged.bin</span> van flasher.meshcore.co.uk in de map <span class="mono">firmware/</span> om te kunnen flashen.</div>`}
+    <label class="small inline"><input type="checkbox" data-ff="erase" ${flash.erase ? 'checked' : ''} ${hasImage ? '' : 'disabled'}> Eerst alles wissen (ook de sleutels van die module)</label>
+
+    <div class="small muted">Groep</div>
+    <label class="small inline"><input type="radio" name="ffgroup" data-ff="group" value="dashboard" ${other ? '' : 'checked'}>
+      Dezelfde groep als het dashboard: <b>${esc(f.group.name)}</b> (${f.group.private ? 'privé, sleutel uit het dashboard' : 'openbaar'})</label>
+    <label class="small inline"><input type="radio" name="ffgroup" data-ff="group" value="other" ${other ? 'checked' : ''}> Een andere groep</label>
+    <input class="field" type="password" autocomplete="off" data-ff="link" data-other value="${v('link')}" ${other ? '' : 'disabled'} aria-label="Uitnodigingslink" placeholder="Uitnodigingslink: meshcore://channel/add?…">
+    <div class="line"><input class="field" data-ff="channel" data-other value="${v('channel')}" ${other ? '' : 'disabled'} aria-label="Groepsnaam" placeholder="…of naam (# = openbaar)">
+      <input class="field" type="password" autocomplete="new-password" data-ff="password" data-other value="${v('password')}" ${other ? '' : 'disabled'} aria-label="Sleutel" placeholder="sleutel (privé)"></div>
+
+    <div class="form2">
+      ${input('name', 'Naam van de paal (zo zie je hem op het dashboard)', 'maxlength="31"', f.nextName)}
+      ${input('region', 'Regio (bijv. #nl-nb, leeg = zonder)', '', f.group.region)}
+    </div>
+    <div class="small muted">Radio (leeg = zoals de firmware het heeft)</div>
+    <div class="form3">${input('radio_freq', 'Frequentie (MHz)')}${input('radio_bw', 'Bandbreedte (kHz)')}${input('radio_sf', 'SF')}${input('radio_cr', 'CR')}${input('tx_power', 'Vermogen (dBm)')}</div>
+    <div class="small muted">Plek en notities (bewaard onder het MAC-adres van de module)</div>
+    ${input('location', 'Geplande locatie', 'maxlength="80" placeholder="bijv. Woensel, Eindhoven"')}
+    <div class="form2">${input('lat', 'Breedtegraad (gepland, mag leeg)', 'inputmode="decimal"')}${input('lon', 'Lengtegraad (gepland, mag leeg)', 'inputmode="decimal"')}</div>
+    <label class="small muted">Notities<textarea data-ff="notes" maxlength="500" style="min-height:50px">${v('notes')}</textarea></label>
+    <div class="line"><input class="field" data-ff="confirm" value="${v('confirm')}" autocomplete="off" aria-label="Typ FLASH om te bevestigen" placeholder="${hasImage ? 'Typ FLASH om te flashen' : 'Alleen nodig bij flashen'}">
+      <button class="btn send" style="width:auto;padding:0 16px" data-m="flash" ${f.busy ? 'disabled' : ''}>${hasImage ? 'Flashen en klaarzetten' : 'Instellingen toepassen'}</button></div>
+    <div class="muted small">Hang de nieuwe module aan de USB-poort van het dashboard. Daarna wordt het dashboard losgekoppeld,
+      zodat deze module niet met jouw eigen instellingen overschreven wordt. Steek je eigen module terug en kies <b>Opnieuw verbinden</b>.</div>
+    </div></details>`;
+}
+
 function viewFirmware(f) {
   return `<div class="line"><span class="mono small grow">${esc(f.status)}</span>
+      <button class="btn" data-m="reconnect" ${f.busy ? 'disabled' : ''} title="Verbinden met de module van het dashboard (instellingen)">Opnieuw verbinden</button>
       <button class="btn" data-m="backup" ${f.busy ? 'disabled' : ''}>Back-up maken</button></div>
     ${f.backups.length ? `
       <select class="field" id="fwFile" aria-label="Back-up">${f.backups.map(b => `<option value="${esc(b.file)}">${moment_(b.made)} · ${esc(b.model)} · ${esc(b.version)} · ${Math.round(b.size / 1048576)} MB</option>`).join('')}</select>
       <div class="line"><input class="field" id="fwConfirm" autocomplete="off" aria-label="Typ FLASH om te bevestigen" placeholder="Typ FLASH om alles te overschrijven">
-        <button class="btn danger" data-m="restore" ${f.busy ? 'disabled' : ''}>Terugflashen</button></div>` : '<div class="muted small">Nog geen back-up.</div>'}`;
+        <button class="btn danger" data-m="restore" ${f.busy ? 'disabled' : ''}>Terugflashen</button></div>` : '<div class="muted small">Nog geen back-up.</div>'}
+    ${flashForm(f)}`;
 }
+
+// keep what is typed in the flash form, and switch the "other group" fields on and off
+$app.addEventListener('input', ev => {
+  const key = ev.target.dataset?.ff;
+  if (key && ev.target.type !== 'radio') flash[key] = ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value;
+});
+$app.addEventListener('change', ev => {
+  const key = ev.target.dataset?.ff;
+  if (!key) return;
+  if (key === 'group') {
+    flash.group = ev.target.value;
+    $app.querySelectorAll('[data-other]').forEach(el => { el.disabled = flash.group !== 'other'; });
+  }
+  if (key === 'image') {                                   // the erase option and the button text depend on it
+    flash.image = ev.target.value; firmwareShown = ''; refreshFirmware().catch(() => { });
+  }
+});
+$app.addEventListener('toggle', ev => { if (ev.target.id === 'flashBox') flash.open = ev.target.open; }, true);
 
 async function refreshFirmware() {
   const box = document.getElementById('firmware');
@@ -139,6 +201,16 @@ $app.addEventListener('click', async ev => {
   b.disabled = true;
   try {
     if (action === 'refresh') return await showModule('', true);
+    if (action === 'flash') {
+      const form = {};                                     // read the screen, so suggested values (name, region) are included
+      $app.querySelectorAll('[data-ff]').forEach(el => {
+        if (el.type === 'radio') { if (el.checked) form[el.dataset.ff] = el.value; }
+        else form[el.dataset.ff] = el.type === 'checkbox' ? el.checked : el.value;
+      });
+      await post('firmware/flash', form);
+      flash.confirm = '';
+      return await refreshFirmware();
+    }
     if (action === 'backup' || action === 'restore') {
       await post('firmware/' + action, { file: value('fwFile'), confirm: value('fwConfirm') });
       return await refreshFirmware();

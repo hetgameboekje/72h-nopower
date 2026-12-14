@@ -47,6 +47,8 @@ class Dashboard:
         self.last_packet_at = None
         self.version = 0                  # goes up on every change; the browser polls it
         self.channel = None               # simulator or Meshtastic outbox
+        self.registry = None              # extra info per paal, by MAC address (palen.py)
+        self.coordination = None          # (lat, lon) of the coordination point when moved by hand
         self.lock = threading.RLock()     # web requests and the simulator run in parallel
         self.journal_path = journal_path
         self.journal = None               # stays None while replaying
@@ -55,7 +57,7 @@ class Dashboard:
     @staticmethod
     def _empty_status():
         return {"battery": None, "millivolt": None, "crowd": 0, "last_shown": 0,
-                "last_seen": None, "source": None, "link": None,
+                "last_seen": None, "source": None, "link": None, "lat": None, "lon": None, "manual": None,
                 "sequences": set(), "samples": []}
 
     # ---------- journal ----------
@@ -78,6 +80,10 @@ class Dashboard:
                 self._apply_action(*data)
             elif kind == "heard":
                 self._apply_heard(*data)
+            elif kind == "moved":
+                self._apply_move(*data)
+            elif kind == "coordination":
+                self.coordination = None if data[0] is None else tuple(data)
             elif kind == "failed" and self.message(data):
                 self.message(data)["failed"] = True
             elif kind == "audit":
@@ -133,12 +139,21 @@ class Dashboard:
         self.received.append({"at": at, "nodeId": node_id, "text": text})
         del self.received[:-500]
 
-        if text.upper().startswith("HEARTBEAT"):         # "HEARTBEAT accu=80 drukte=5"
+        if text.upper().startswith("HEARTBEAT"):         # "HEARTBEAT accu=80 drukte=5 lat=51.4816 lon=5.4697"
             battery, crowd = (re.search(field + r"=(\d{1,5})", text.lower()) for field in ("accu", "drukte"))
+            # a Dutch phone keyboard types 51,4680806: accept a comma as the decimal sign
+            lat, lon = (re.search(rf"\b{field}=(-?\d{{1,3}}(?:[.,]\d+)?)", text.lower())
+                        for field in ("lat", "(?:lon|lng)"))
+            if lat and lon:
+                lat, lon = float(lat[1].replace(",", ".")), float(lon[1].replace(",", "."))
+                if abs(lat) <= 90 and abs(lon) <= 180:
+                    status["lat"], status["lon"] = lat, lon
+                    status["manual"] = None                  # the paal speaks for itself again
             if crowd:
                 status["crowd"] = int(crowd[1])
             if battery:
                 status["battery"] = min(100, int(battery[1]))
+            if battery or crowd:                         # either figure alone is still a data point
                 status["samples"].append({"at": at, "battery": status["battery"],
                                           "millivolt": None, "crowd": status["crowd"]})
                 del status["samples"][:-500]
@@ -289,6 +304,29 @@ class Dashboard:
             self.channel.send(message)
             self.version += 1
         return {"id": message["id"], "targets": len(targets)}
+
+    def move_node(self, node_id, lat, lon, actor):
+        """Put a paal somewhere else on the map by hand (lat/lon None = back to what it reports).
+        Stays until the paal sends a heartbeat with lat/lon."""
+        with self.lock:
+            if node_id not in self.nodes:
+                raise DashboardError("Onbekende paal")
+            self._save("moved", [node_id, lat, lon])
+            self._apply_move(node_id, lat, lon)
+            self.log(actor, "paal verplaatst", f"{node_id}: " + (f"{lat:.5f}, {lon:.5f}" if lat is not None else "terug naar gemeten plek"))
+            self.version += 1
+
+    def move_coordination(self, lat, lon, actor):
+        """Put the coordination point somewhere else on the map (None = back to Eindhoven centre)."""
+        with self.lock:
+            self._save("coordination", [lat, lon])
+            self.coordination = None if lat is None else (lat, lon)
+            self.log(actor, "coördinatiepunt verplaatst", f"{lat:.5f}, {lon:.5f}" if lat is not None else "terug naar standaardplek")
+            self.version += 1
+
+    def _apply_move(self, node_id, lat, lon):
+        if node_id in self.status:
+            self.status[node_id]["manual"] = None if lat is None else (lat, lon)
 
     def alert_action(self, alert_id, action, actor):
         with self.lock:

@@ -18,6 +18,7 @@ from urllib.parse import unquote
 import settings
 import views
 from firmware import Firmware
+from palen import Registry
 from dashboard import Dashboard, DashboardError, MeshtasticOutbox
 
 HERE = Path(__file__).parent
@@ -97,6 +98,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.debug(path)
         if path == "/api/settings":
             return self.reply(200, read_settings())
+        if path == "/api/palen":
+            return self.reply(200, dashboard.registry.all())
         with dashboard.lock:
             dashboard.prune()
             if path == "/api/version":
@@ -152,6 +155,14 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[:2] == ["api", "alerts"]:
                 dashboard.alert_action(int(parts[2]), parts[3], actor)
                 return self.reply(200, {})
+            if len(parts) == 4 and parts[:2] == ["api", "nodes"] and parts[3] == "move":
+                return self.reply(200, move_paal(unquote(parts[2]), self.json(body), actor))
+            if parts == ["api", "coordination"]:
+                return self.reply(200, move_coordination(self.json(body), actor))
+            if parts == ["api", "palen"]:
+                return self.reply(200, save_paal(self.json(body), actor))
+            if parts == ["api", "palen", "delete"]:
+                return self.reply(200, delete_paal(self.json(body), actor))
             if parts == ["api", "settings"]:
                 return self.reply(200, save_settings(self.json(body), actor))
             if parts == ["api", "ingest", "lora"]:
@@ -185,11 +196,17 @@ def module_action(action, form, actor):
     if action == "firmware-backup":
         firmware.start_backup(actor)
         return {"message": "gestart"}
+    if action == "firmware-flash":
+        firmware.start_flash(actor, form)
+        return {"message": "gestart"}
     if action == "firmware-restore":
         firmware.start_restore(actor, form.get("file"), form.get("confirm"))
         return {"message": "gestart"}
     if firmware.busy:
         raise DashboardError("De module is bezig met firmware")
+    if action == "reconnect":
+        radio.connect(env)
+        return done("verbonden met de module van het dashboard")
     if action == "read":
         return module.read(radio, env)
     if action == "save":
@@ -218,6 +235,51 @@ def module_action(action, form, actor):
         radio.connect(settings.load(env_file))
         return done("module herstart")
     raise DashboardError("Onbekende actie")
+
+
+def save_paal(form, actor):
+    """Extra information about one paal, saved under the MAC address of its module."""
+    entry = dashboard.registry.save(form)
+    with dashboard.lock:
+        dashboard.log(actor, "paalinfo", f"{entry['name']} ({entry['mac']}): {entry['location'] or 'geen locatie'}")
+        dashboard.version += 1
+    return entry
+
+
+def map_position(form):
+    """x and y from a drag on the map (percent of the map) -> (lat, lon)."""
+    from geo import unproject
+    x, y = form.get("x"), form.get("y")
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100 for v in (x, y)):
+        raise DashboardError("Positie op de kaart moet tussen 0 en 100 liggen")
+    return unproject(x, y)
+
+
+def move_coordination(form, actor):
+    if form.get("reset"):
+        dashboard.move_coordination(None, None, actor)
+        return {}
+    lat, lon = map_position(form)
+    dashboard.move_coordination(lat, lon, actor)
+    return {"lat": lat, "lon": lon}
+
+
+def move_paal(node_id, form, actor):
+    """A paal dragged on the map: x and y are percentages of the map. {"reset": true} undoes it."""
+    if form.get("reset"):
+        dashboard.move_node(node_id, None, None, actor)
+        return {}
+    lat, lon = map_position(form)
+    dashboard.move_node(node_id, lat, lon, actor)
+    return {"lat": lat, "lon": lon}
+
+
+def delete_paal(form, actor):
+    dashboard.registry.remove(form.get("mac"))
+    with dashboard.lock:
+        dashboard.log(actor, "paalinfo verwijderd", str(form.get("mac")))
+        dashboard.version += 1
+    return {}
 
 
 def key_hint(password):
@@ -329,6 +391,7 @@ def main():
     start_log(journal.parent)
     logging.warning("dashboard gestart")
     dashboard = Dashboard(config, str(journal))
+    dashboard.registry = Registry(journal.parent / "palen.json")
     outbox = MeshtasticOutbox(dashboard)
     env_file = args.config.parent / ".env"
     if config["mode"] == "meshcore":
@@ -339,7 +402,7 @@ def main():
             with dashboard.lock:
                 dashboard.log(*entry)
         firmware = Firmware(args.config.parent / "firmware", dashboard.channel,
-                            lambda: settings.load(env_file), log)
+                            lambda: settings.load(env_file), log, dashboard.registry)
         try:
             dashboard.channel.connect(settings.load(env_file))
         except DashboardError as error:      # start anyway, so it can be fixed in the browser
