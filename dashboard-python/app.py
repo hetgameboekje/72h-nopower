@@ -100,6 +100,8 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["api", "messages"]:
                 return self.reply(200, dashboard.send_message(self.json(body), actor, role))
             if len(parts) == 4 and parts[:2] == ["api", "alerts"]:
+                if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                    raise DashboardError("Verwacht application/json")   # as in json(): no cross-site forms
                 dashboard.alert_action(int(parts[2]), parts[3], actor)
                 return self.reply(200, {})
             if parts == ["api", "settings"]:

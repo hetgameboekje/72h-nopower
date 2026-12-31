@@ -75,7 +75,10 @@ class Dashboard:
             elif kind == "message":
                 self.messages.append({**data, "acks": {}})
             elif kind == "alert":
-                self._apply_action(*data)
+                try:
+                    self._apply_action(*data)
+                except DashboardError:    # e.g. its node was removed from config.json
+                    pass
             elif kind == "heard":
                 self._apply_heard(*data)
             elif kind == "failed" and self.message(data):
@@ -120,7 +123,7 @@ class Dashboard:
         node_id = safe_name(name)
         keep = self.config["register_hours"] * 3600
         old = self.status.get(node_id)
-        if node_id not in self.nodes or at - old["last_seen"] > keep:
+        if node_id not in self.nodes or (old["last_seen"] is not None and at - old["last_seen"] > keep):
             spot = zlib.crc32(node_id.encode())          # the real position is unknown
             angle, radius = math.radians(spot % 360), 14 + (spot >> 9) % 20
             self.nodes[node_id] = {"id": node_id, "number": 0, "name": "", "area": "MeshCore",
@@ -153,7 +156,7 @@ class Dashboard:
         """Drop modules that were not heard for register_hours (at least 72)."""
         if self.meshcore:
             oldest = time.time() - self.config["register_hours"] * 3600
-            for node_id in [i for i, s in self.status.items() if s["last_seen"] < oldest]:
+            for node_id in [i for i, s in self.status.items() if s["last_seen"] is not None and s["last_seen"] < oldest]:
                 del self.nodes[node_id], self.status[node_id]
 
     def mark_failed(self, message_id):
@@ -263,7 +266,8 @@ class Dashboard:
 
         mode = command.get("mode")
         areas, wanted = command.get("areas") or [], command.get("nodeIds") or []
-        self.prune()
+        with self.lock:                                  # the radio thread changes nodes too
+            self.prune()
         broadcast = self.meshcore and mode == "alle"     # reaches everyone, also unknown modules
         if mode == "alle":
             targets, label = list(self.nodes), "Hele groep" if self.meshcore else "Alle palen"
