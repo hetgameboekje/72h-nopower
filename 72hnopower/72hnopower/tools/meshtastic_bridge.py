@@ -42,7 +42,7 @@ def main():
             "snr": packet.get("rxSnr"),
             "hopStart": packet.get("hopStart"),
             "hopLimit": packet.get("hopLimit"),
-            "relay": packet.get("relayNode"),
+            "relay": str(packet["relayNode"]) if packet.get("relayNode") else None,
         }
         try:
             r = requests.post(f"{base}/api/ingest/lora", json=body, timeout=5)
