@@ -27,10 +27,24 @@ public sealed class FileJournal : IJournal, IDisposable
         var line = JsonSerializer.Serialize(new { k = kind, d = record }, _json);
         lock (_lock)
         {
-            _writer ??= new StreamWriter(new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough));
+            _writer ??= Open();
             _writer.WriteLine(line);
             _writer.Flush();
         }
+    }
+
+    private StreamWriter Open()
+    {
+        // Eindigt het bestand midden in een regel (stroomuitval), dan eerst een nieuwe regel beginnen.
+        var halfLine = false;
+        if (File.Exists(_path))
+        {
+            using var check = File.OpenRead(_path);
+            if (check.Length > 0) { check.Seek(-1, SeekOrigin.End); halfLine = check.ReadByte() != '\n'; }
+        }
+        var writer = new StreamWriter(new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough));
+        if (halfLine) writer.WriteLine();
+        return writer;
     }
 
     public IEnumerable<(string Kind, string Json)> ReadAll()
