@@ -7,3 +7,10 @@ obj/
 
 # Lokale instellingen en sleutels
 .env
+*.user
+
+# Python, firmware-back-ups en archieven (kunnen sleutels bevatten)
+__pycache__/
+firmware/
+*.7z
+*.zip
